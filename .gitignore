@@ -1,0 +1,30 @@
+# Maven and local IDE state
+target/
+*.class
+.idea/
+*.iml
+.vscode/
+.project
+.classpath
+.settings/
+
+# Local machine settings and credentials
+.env
+.env.*
+!.env.example
+*.local.properties
+*-local.properties
+local.properties
+/config/local/
+*.p12
+*.jks
+
+# Runtime data and private exam materials belong outside the source tree
+/runtime/
+/private-data/
+logs/
+*.log
+*.tmp
+~$*
+Thumbs.db
+.DS_Store
