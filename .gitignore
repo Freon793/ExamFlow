@@ -28,3 +28,9 @@ logs/
 ~$*
 Thumbs.db
 .DS_Store
+
+# Keep course materials outside the code repository
+ExamFlow-课设设计文档/
+ExamFlow-开发交接.md
+*.docx
+*.pdf
