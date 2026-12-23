@@ -70,8 +70,12 @@ public final class ResultDao extends Jdbc {
             """, r -> r.getInt(1), exam) > 0;
     }
 
+    public int beginReview(long exam) {
+        return update("UPDATE exam SET state='REVIEWING' WHERE id=? AND state='PUBLISHED'", exam);
+    }
+
     public int release(long exam) {
-        return update("UPDATE exam SET state='RELEASED' WHERE id=? AND state='PUBLISHED'", exam);
+        return update("UPDATE exam SET state='RELEASED' WHERE id=? AND state='REVIEWING'", exam);
     }
 
     public List<Grade> grades(long exam) {

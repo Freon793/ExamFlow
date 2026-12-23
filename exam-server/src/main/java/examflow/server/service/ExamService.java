@@ -1,6 +1,7 @@
 package examflow.server.service;
 
 import examflow.common.ExamData.*;
+import examflow.common.Message.Classes;
 import examflow.common.Message.Profile;
 import examflow.common.Message.Role;
 import examflow.server.dao.AccountDao;
@@ -27,11 +28,15 @@ public final class ExamService {
         this.clock = clock;
     }
 
-    public record Candidate(Rules rules, List<Question> selected) {
+    private LocalDateTime now() {
+        return LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC);
+    }
+
+    public record Candidate(Rules rules, List<Question> selected, double score, String report) {
         public Preview page(long offset) {
             if (offset < 0 || offset >= selected.size()) throw new BusinessException("预览位置无效。");
-            Question[] rows = selected.stream().skip(offset).limit(10).toArray(Question[]::new);
-            return new Preview(rules, rows, selected.size());
+            Question[] rows = selected.stream().skip(offset).limit(5).toArray(Question[]::new);
+            return new Preview(rules, rows, selected.size(), offset == 0 ? report : "");
         }
     }
 
@@ -49,7 +54,14 @@ public final class ExamService {
     public Candidate generate(long teacher, Rules rules) {
         if (rules.source() == null) throw new BusinessException("请选择题源。");
         var pool = tx.run(session -> new BankDao(session).pool(teacher, rules));
-        return new Candidate(rules, generator.generate(rules, pool));
+        var result = generator.generate(rules, pool);
+        return new Candidate(rules, result.selected(), result.score(), result.report());
+    }
+
+    public Candidate optimize(long teacher, Candidate previous) {
+        if (previous == null) throw new BusinessException("请先组卷。");
+        var current = generate(teacher, previous.rules());
+        return current.score() > previous.score() ? current : previous;
     }
 
     public long save(long teacher, Candidate candidate, String title) {
@@ -61,7 +73,7 @@ public final class ExamService {
             Rules rules = candidate.rules();
             dao.insertExam(teacher, bank.courseId(rules.course()), title);
             long examId = bank.lastId();
-            dao.insertPaper(examId, rules.total(), rules.toString());
+            dao.insertPaper(examId, rules.total(), rules + "\n" + candidate.report());
             long paperId = bank.lastId();
             int seq = 0;
             for (Question q : candidate.selected()) {
@@ -70,6 +82,7 @@ public final class ExamService {
                     throw new BusinessException("题目已变更，请重新组卷。");
                 }
             }
+            dao.event(examId, teacher, now(), "创建草稿", title);
             return examId;
         });
     }
@@ -143,6 +156,7 @@ public final class ExamService {
             if (dao.freeze(draft.paperId()) != 1 || dao.publish(plan, start) != 1) {
                 throw new BusinessException("发布失败，草稿状态已改变。");
             }
+            dao.event(examId, teacher, now(), "发布考试", "应考 " + confirmed.members().size() + " 人");
             return null;
         });
     }
@@ -157,20 +171,40 @@ public final class ExamService {
                     || dao.cancel(row.id(), request.reason()) != 1) {
                 throw new BusinessException("只能在开考前取消本人已发布的考试。");
             }
+            dao.event(row.id(), teacher, now(), "取消考试", request.reason());
             return null;
+        });
+    }
+
+    public void archive(long teacher, long exam) {
+        tx.run(c -> {
+            var dao = new ExamDao(c);
+            if (dao.archive(exam, teacher) != 1) throw new BusinessException("只能归档本人成绩已发布的考试。");
+            dao.event(exam, teacher, now(), "归档", "只读");
+            return null;
+        });
+    }
+
+    public Classes history(long teacher, long exam) {
+        return tx.run(c -> {
+            var dao = new ExamDao(c);
+            if (dao.header(exam, teacher, false) == null) throw new BusinessException("请选择本人的考试。");
+            var lines = dao.history(exam);
+            if (lines.isEmpty()) throw new BusinessException("该场次暂无变更记录。");
+            return new Classes(lines.toArray(String[]::new));
         });
     }
 
     public Exams list(Profile user) {
         return tx.run(session -> new Exams(new ExamDao(session)
-                .exams(user.id(), user.role() == Role.TEACHER, 0).toArray(ExamInfo[]::new)));
+                .exams(user.id(), user.role() == Role.TEACHER, 0, now()).toArray(ExamInfo[]::new)));
     }
 
     public Room room(long student, long id, boolean entering) {
         return tx.run(session -> {
             var dao = new ExamDao(session);
             Student member = dao.member(id, student);
-            var exams = dao.exams(student, false, id);
+            var exams = dao.exams(student, false, id, now());
             if (member == null || exams.isEmpty()) throw new BusinessException("不在本场名单内或场次不可用。");
             ExamInfo exam = exams.get(0);
             var access = new AttemptDao(session);

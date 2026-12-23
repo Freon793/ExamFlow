@@ -145,3 +145,15 @@ CREATE TABLE IF NOT EXISTS attempt_item (
     FOREIGN KEY (attempt_id) REFERENCES attempt(id),
     FOREIGN KEY (paper_item_id) REFERENCES paper_item(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+
+CREATE TABLE IF NOT EXISTS exam_event (
+    id BIGINT PRIMARY KEY AUTO_INCREMENT,
+    exam_id BIGINT NOT NULL,
+    teacher_id BIGINT NOT NULL,
+    happened_at DATETIME(3) NOT NULL,
+    action_name VARCHAR(32) NOT NULL,
+    detail VARCHAR(240) NOT NULL,
+    INDEX (exam_id, id),
+    FOREIGN KEY (exam_id) REFERENCES exam(id) ON DELETE CASCADE,
+    FOREIGN KEY (teacher_id) REFERENCES user_account(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;

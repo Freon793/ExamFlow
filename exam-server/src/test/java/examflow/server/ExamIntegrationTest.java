@@ -201,6 +201,7 @@ class ExamIntegrationTest {
             assertTrue(early.message().contains("尚未开考"));
             assertFalse(call(s, QUESTION, new Id(preview.rows()[0].id())).success());
             assertTrue(call(t, CANCEL, new Cancel(id.id(), "调整时间")).success());
+            assertTrue(((Classes) call(t, HISTORY, id).data()).names()[2].contains("调整时间"));
             assertFalse(call(s, WAIT_ROOM, id).success());
         }
     }
@@ -486,6 +487,98 @@ class ExamIntegrationTest {
                 assertEquals(3, rows.getInt(3));
                 assertFalse(rows.next());
             }
+        }
+    }
+
+    @Test void previewPaginatesLongQuestionsAndKeepsTheSameSelection() throws Exception {
+        var option = "选".repeat(149);
+        for (int i = 0; i < 12; i++) {
+            bank.save(owner, new Question(0, owner, course, "第一章", "集合", SINGLE,
+                    "题".repeat(398) + i, option + "甲", option + "乙", option + "丙", option + "丁",
+                    "B", "析".repeat(300), 3, Source.PRIVATE, true, true, 0), true);
+        }
+        var rule = new Rules(course, Source.PRIVATE, "", "集合", "", new Quota(12, 2),
+                new Quota(0, 0), new Quota(0, 0), 24, new Targets("集合:12", "60", "5", "", "", "", ""));
+        try (var t = connect()) {
+            call(t, LOGIN, new Login(teacher, password));
+            var ids = new HashSet<Long>();
+            var page = (Preview) call(t, GENERATE, rule).data();
+            assertEquals(12, page.size());
+            assertTrue(page.report().contains("综合评分 95.00"));
+            for (int index = 0; index < 12; index += 5) {
+                if (index > 0) page = (Preview) call(t, PREVIEW_PAGE, new Id(index)).data();
+                assertEquals(Math.min(5, 12 - index), page.rows().length);
+                for (Question q : page.rows()) assertTrue(ids.add(q.id()));
+            }
+            assertFalse(call(t, PREVIEW_PAGE, new Id(12)).success());
+            assertTrue(call(t, SAVE_DRAFT, new Text("长题干预览")).success());
+        }
+    }
+
+    @Test void advancedPreviewAndArchiveStayWithinTeacherAndStudentPermissions() throws Exception {
+        activate(student);
+        activate(other);
+        accounts.createTeacher(teacher + "B", "教师乙", password);
+        try (var a = connect(); var b = connect(); var t = connect(); var foreign = connect()) {
+            call(t, LOGIN, new Login(teacher, password));
+            call(foreign, LOGIN, new Login(teacher + "B", password));
+            call(a, LOGIN, new Login(student, password));
+            call(b, LOGIN, new Login(other, password));
+            for (var kind : Kind.values()) {
+                for (int i = 0; i < 2; i++) bank.save(owner, question(kind, Source.PRIVATE, "原题"), true);
+            }
+            var goals = new Targets("集合:3", "55", "5", "0,0,100,0,0", "第一章:100", "集合,线程", "100");
+            var rule = new Rules(course, Source.MIXED, "", "集合", "", rules().single(),
+                    rules().multiple(), rules().judge(), 10, goals);
+            assertFalse(call(a, GENERATE, rule).success());
+            assertFalse(call(t, OPTIMIZE, null).success());
+            var preview = (Preview) call(t, GENERATE, rule).data();
+            assertEquals(3, preview.size());
+            assertTrue(preview.report().contains("综合评分 87.50"));
+            assertTrue(((Preview) call(t, OPTIMIZE, null).data()).report().contains("综合评分 87.50"));
+            var id = (Id) call(t, SAVE_DRAFT, new Text("进阶组卷")).data();
+            long exam = id.id();
+            assertFalse(call(t, ARCHIVE, id).success());
+            exams.publish(owner, exams.check(owner, plan(exam, "", "")), exam);
+            assertEquals("WAITING", ((Exams) call(a, EXAMS, null).data()).rows()[0].state());
+            moveStart(exam, 1);
+            assertEquals("RUNNING", ((Exams) call(b, EXAMS, null).data()).rows()[0].state());
+            var first = (Sheet) call(a, ENTER, id).data();
+            var second = (Sheet) call(b, ENTER, id).data();
+            try (var c = db.open(); var change = c.prepareStatement(
+                    "UPDATE question SET stem='修改后',answer_key='B',revision=revision+1 WHERE owner_id=? AND kind='SINGLE'")) {
+                change.setLong(1, owner);
+                assertEquals(2, change.executeUpdate());
+            }
+            answer(a, first, 0, letter(first.items()[0], "甲"));
+            answer(b, second, 0, letter(second.items()[0], "甲"));
+            moveStart(exam, 35);
+            assertTrue(call(a, SUBMIT, new Submit(first.attempt(), first.session())).success());
+            assertTrue(call(b, SUBMIT, new Submit(second.attempt(), second.session())).success());
+            moveStart(exam, 121);
+            assertEquals("ENDED", ((Exams) call(t, EXAMS, null).data()).rows()[0].state());
+            assertFalse(call(t, RELEASE, id).success());
+            var stats = (Details) call(t, STATS, new Monitor(exam, 0)).data();
+            assertTrue(stats.title().contains("最低 2.00"));
+            assertTrue(stats.canRelease());
+            assertEquals("REVIEWING", ((Exams) call(t, EXAMS, null).data()).rows()[0].state());
+            assertTrue(call(t, RELEASE, id).success());
+            assertFalse(call(foreign, ARCHIVE, id).success());
+            assertFalse(call(foreign, HISTORY, id).success());
+            assertFalse(call(a, ARCHIVE, id).success());
+            assertTrue(call(t, ARCHIVE, id).success());
+            assertFalse(call(t, ARCHIVE, id).success());
+            assertFalse(call(t, RELEASE, id).success());
+            assertFalse(((Details) call(t, STATS, new Monitor(exam, 0)).data()).canRelease());
+            assertEquals("ARCHIVED", ((Exams) call(a, EXAMS, null).data()).rows()[0].state());
+            assertFalse(call(a, ENTER, id).success());
+            assertFalse(call(a, HISTORY, id).success());
+            var sheet = (Details) call(a, REVIEW, new Review(exam, student, false, 0)).data();
+            assertTrue(sheet.lines()[0].contains("原题"));
+            assertTrue(sheet.lines()[0].contains("得分 2.00/2"));
+            var history = (Classes) call(t, HISTORY, id).data();
+            assertEquals(5, history.names().length);
+            assertTrue(history.names()[4].contains("归档"));
         }
     }
 

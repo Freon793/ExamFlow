@@ -39,7 +39,7 @@ class RandomPaperGeneratorTest {
     @Test void matchesRequiredTopicsEvenWhenGreedyChoiceWouldBlockAnotherTopic() {
         var pool = List.of(question(1, SINGLE, "集合", "A"), question(2, MULTIPLE, "集合", "AC"),
                 question(3, SINGLE, "泛型", "B"), question(4, JUDGE, "线程", "0"));
-        var result = generator.generate(rules("集合,泛型", ""), pool);
+        var result = generator.generate(rules("集合,泛型", ""), pool).selected();
         assertEquals(List.of(3L, 2L, 4L), result.stream().map(Question::id).toList());
     }
 
@@ -49,7 +49,7 @@ class RandomPaperGeneratorTest {
                 question(5, MULTIPLE, "线程", "BC"), question(6, JUDGE, "泛型", "1"));
         var rules = rules("集合", "线程");
         for (int i = 0; i < 30; i++) {
-            var result = generator.generate(rules, pool);
+            var result = generator.generate(rules, pool).selected();
             assertEquals(3, result.stream().map(Question::id).distinct().count());
             assertEquals(Set.of(SINGLE, MULTIPLE, JUDGE), result.stream().map(Question::kind).collect(Collectors.toSet()));
             assertTrue(result.stream().noneMatch(q -> q.topic().equals("线程")));

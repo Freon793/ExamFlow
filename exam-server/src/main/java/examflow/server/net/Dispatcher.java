@@ -73,7 +73,7 @@ final class Dispatcher {
         try {
             if (request.requestId() <= 0 || request.success()) return request.error("无效的请求。");
             if (request.data() != null && switch (request.type()) {
-                case HEARTBEAT, LOGOUT, PROFILE, CLASS_LIST, COURSES, EXAMS -> true;
+                case HEARTBEAT, LOGOUT, PROFILE, CLASS_LIST, COURSES, EXAMS, OPTIMIZE -> true;
                 default -> false;
             }) {
                 return request.error("请求数据与操作不匹配。");
@@ -180,6 +180,15 @@ final class Dispatcher {
             case DELETE_QUESTION, SET_ENABLED -> {
                 bank.change(actor, data(request, Change.class), request.type() == Type.DELETE_QUESTION);
                 yield request.ok("试题状态已更新。", null);
+            }
+            case ARCHIVE -> {
+                exams.archive(actor, data(request, Id.class).id());
+                yield request.ok("考试已归档，可继续查阅成绩。", null);
+            }
+            case HISTORY -> request.ok("变更记录", exams.history(actor, data(request, Id.class).id()));
+            case OPTIMIZE -> {
+                session.candidate = exams.optimize(actor, session.candidate);
+                yield request.ok("已保留较优卷", session.candidate.page(0));
             }
             case GENERATE -> {
                 session.candidate = null;

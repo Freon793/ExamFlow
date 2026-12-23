@@ -24,6 +24,7 @@ final class AnswerView {
     private AnswerStore store;
     private volatile long end;
     private volatile boolean stopped;
+    private volatile String lastAck = "本次暂无";
     private volatile String status = "在线";
 
     AnswerView(ConsoleInput input, ExamClient client) {
@@ -159,6 +160,8 @@ final class AnswerView {
                 calibrate(deadline, reply.timestamp());
                 if (reply.data() instanceof Ack ack) {
                     store.confirm(ack);
+                    lastAck = java.time.Instant.ofEpochMilli(reply.timestamp()).atZone(java.time.ZoneId.systemDefault())
+                            .format(java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss"));
                     status = "在线";
                     if (ack.conflict()) System.out.println("\n答案版本冲突，已读取服务端记录。");
                     if (store.queue().isEmpty()) System.out.println("\n已同步，继续输入答案或指令。");
@@ -176,9 +179,9 @@ final class AnswerView {
 
     private void show(Item item) {
         long left = remaining();
-        System.out.printf("%n第 %d/%d 题  %s %d 分  剩余 %02d:%02d:%02d  %s  待同步 %d%n%s%n",
+        System.out.printf("%n第 %d/%d 题  %s %d 分  剩余 %02d:%02d:%02d  %s  待同步 %d  最近确认 %s%n%s%n",
                 item.number(), items.size(), item.kind().label, item.points(), left / 3600, left / 60 % 60,
-                left % 60, status, store.queue().size(), item.stem());
+                left % 60, status, store.queue().size(), lastAck, item.stem());
         for (int i = 0; i < item.options().length; i++) {
             System.out.println((char) ('A' + i) + ". " + item.options()[i]);
         }

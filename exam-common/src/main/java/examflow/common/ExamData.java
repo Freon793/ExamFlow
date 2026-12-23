@@ -26,8 +26,19 @@ public final class ExamData {
     public record Text(String value) implements Message.Payload {}
 
     public record Quota(int count, int points) implements Serializable {}
+    /** 百分比输入统一用 0 到 100，空字符串表示不启用该目标。 */
+    public record Targets(String minimums, String difficulty, String tolerance, String levels,
+                          String chapters, String topics, String coverage) implements Serializable {
+        public static final Targets NONE = new Targets("", "", "", "", "", "", "");
+    }
+
     public record Rules(String course, Source source, String chapter, String required, String excluded,
-                        Quota single, Quota multiple, Quota judge, int total) implements Message.Payload {
+                        Quota single, Quota multiple, Quota judge, int total, Targets targets) implements Message.Payload {
+        public Rules(String course, Source source, String chapter, String required, String excluded,
+                     Quota single, Quota multiple, Quota judge, int total) {
+            this(course, source, chapter, required, excluded, single, multiple, judge, total, Targets.NONE);
+        }
+
         public Quota quota(Kind kind) {
             return switch (kind) {
                 case SINGLE -> single;
@@ -37,7 +48,7 @@ public final class ExamData {
         }
     }
 
-    public record Preview(Rules rules, Question[] rows, int size) implements Message.Payload {}
+    public record Preview(Rules rules, Question[] rows, int size, String report) implements Message.Payload {}
     public record Plan(long examId, long startAt, int durationMin, int waitMin, int lateMin, int earlyMin,
                        String classes, String include, String exclude) implements Message.Payload {}
     public record Roster(String[] students, int pending, int total) implements Message.Payload {}

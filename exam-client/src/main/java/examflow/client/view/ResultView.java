@@ -40,14 +40,17 @@ record ResultView(ConsoleInput input, ExamClient client) {
 
     void run(long exam, Profile user) throws IOException {
         boolean teacher = user.role() == Role.TEACHER;
+        boolean canRelease = false;
         if (teacher) {
-            if (!pages(exam, null, false)) return;
+            var stats = pages(exam, null, false);
+            if (stats == null) return;
+            canRelease = stats.canRelease();
         } else if (!receipt(user.id(), exam)) return;
 
         while (client.connected()) {
-            String choice = input.read("[1] 查看原卷 [2] 查看错题 " + (teacher ? "[3] 统一发布成绩 " : "") + "[0] 返回");
+            String choice = input.read("[1] 查看原卷 [2] 查看错题 " + (canRelease ? "[3] 统一发布成绩 " : "") + "[0] 返回");
             if ("0".equals(choice)) return;
-            if (teacher && "3".equals(choice)) {
+            if (canRelease && "3".equals(choice)) {
                 if ("1".equals(input.read("已复核成绩及异常记录？[1] 确认全场发布 [0] 返回"))) {
                     System.out.println(client.request(RELEASE, new Id(exam)).message());
                     return;
@@ -59,20 +62,20 @@ record ResultView(ConsoleInput input, ExamClient client) {
         }
     }
 
-    private boolean pages(long exam, String login, boolean mistakes) throws IOException {
+    private Details pages(long exam, String login, boolean mistakes) throws IOException {
         int offset = 0;
         while (true) {
             var reply = login == null ? client.request(STATS, new Monitor(exam, offset))
                     : client.request(REVIEW, new Review(exam, login, mistakes, offset));
             if (!(reply.data() instanceof Details page)) {
                 System.out.println(reply.message());
-                return false;
+                return null;
             }
             System.out.println(page.title());
             for (String line : page.lines()) System.out.println(line);
             if (mistakes && page.lines().length == 0) System.out.println("没有错题。");
-            if (!page.more()) return true;
-            if (!"1".equals(input.read("[1] 下一页 [0] 返回"))) return false;
+            if (!page.more()) return page;
+            if (!"1".equals(input.read("[1] 下一页 [0] 返回"))) return null;
             offset += page.lines().length;
         }
     }

@@ -187,8 +187,22 @@ final class ExamView {
             sum += count * points;
             quotas[kind.ordinal()] = new Quota(count, points);
         }
+        int total = number("试卷总分", sum);
+        Targets prev = last == null ? Targets.NONE : last.targets();
+        Targets targets = Targets.NONE;
+        if (yes("使用进阶规则", !prev.equals(Targets.NONE))) {
+            System.out.println("按分值设置占比，百分比填 0 到 100 的整数。软目标留空则忽略。");
+            targets = new Targets(
+                    optional("主知识点最低题量（如 集合:2,线程:1）", prev.minimums()),
+                    optional("综合难度目标（如 55）", prev.difficulty()),
+                    optional("允许偏差（百分点，默认 0）", prev.tolerance()),
+                    optional("难度 1 至 5 级分值占比（如 10,20,40,20,10）", prev.levels()),
+                    optional("章节分值占比（如 第一章:40,第二章:60）", prev.chapters()),
+                    optional("期望覆盖的知识点（逗号分隔）", prev.topics()),
+                    optional("最低覆盖率（如 90）", prev.coverage()));
+        }
         return new Rules(course, Source.values()[source - 1], chapter, required, excluded,
-                quotas[0], quotas[1], quotas[2], number("试卷总分", sum));
+                quotas[0], quotas[1], quotas[2], total, targets);
     }
 
     private String optional(String label, String original) throws IOException {
@@ -201,9 +215,12 @@ final class ExamView {
         System.out.println("回车采用方括号中的值。多个知识点用逗号分隔。");
         Rules rules = null;
         boolean edit = true;
+        boolean optimize = false;
         while (client.connected()) {
             if (edit) rules = rules(rules);
-            if (!(call(GENERATE, rules) instanceof Preview preview)) {
+            var result = optimize ? call(OPTIMIZE, null) : call(GENERATE, rules);
+            optimize = false;
+            if (!(result instanceof Preview preview)) {
                 if (!"1".equals(input.read("[1] 修改规则 [0] 返回"))) return;
                 edit = true;
                 continue;
@@ -214,6 +231,7 @@ final class ExamView {
                 System.out.printf("%s %d 题 × %d 分 = %d 分%n", k.label, quota.count(), quota.points(),
                         quota.count() * quota.points());
             }
+            System.out.println(preview.report());
             int index = 0;
             while (true) {
                 for (Question q : preview.rows()) {
@@ -225,13 +243,14 @@ final class ExamView {
                 preview = (Preview) call(PREVIEW_PAGE, new Id(index));
                 if (preview == null) return;
             }
-            String action = input.read("[1] 保存草稿 [2] 重新抽取 [3] 修改规则 [0] 放弃");
+            String action = input.read("[1] 保存草稿 [2] 重新抽取 [3] 修改规则 [4] 继续优化并保留较优卷 [0] 放弃");
             if ("1".equals(action)) {
                 call(SAVE_DRAFT, new Text(input.read("考试名称")));
                 return;
             }
             if ("0".equals(action)) return;
-            edit = !"2".equals(action);
+            optimize = "4".equals(action);
+            edit = !optimize && !"2".equals(action);
         }
     }
 
@@ -243,6 +262,12 @@ final class ExamView {
         }
         for (var e : exams.rows()) {
             String state = switch (e.state()) {
+                case "WAITING" -> "候考中";
+                case "RUNNING" -> "考试中";
+                case "COLLECTING" -> "收卷中";
+                case "ENDED" -> "已结束";
+                case "REVIEWING" -> "阅卷中";
+                case "ARCHIVED" -> "已归档";
                 case "RELEASED" -> "成绩已发布";
                 case "DRAFT" -> "草稿";
                 case "CANCELLED" -> "已取消";
@@ -260,9 +285,19 @@ final class ExamView {
 
     private void manage() throws IOException {
         if (!list()) return;
-        String option = input.read("[1] 设置并发布草稿 [2] 取消已发布场次 [0] 返回");
+        String option = input.read("[1] 设置并发布草稿 [2] 取消已发布场次 [3] 归档 [4] 变更记录 [0] 返回");
         if ("0".equals(option)) return;
         long id = Long.parseLong(input.read("场次编号"));
+        if ("3".equals(option)) {
+            if ("1".equals(input.read("[1] 确认归档，归档后只读 [0] 返回"))) call(ARCHIVE, new Id(id));
+            return;
+        }
+        if ("4".equals(option)) {
+            if (call(HISTORY, new Id(id)) instanceof Classes history) {
+                for (String line : history.names()) System.out.println(line);
+            }
+            return;
+        }
         if ("2".equals(option)) {
             String reason = input.read("取消原因");
             if ("1".equals(input.read("[1] 确认取消考试 [0] 返回"))) call(CANCEL, new Cancel(id, reason));

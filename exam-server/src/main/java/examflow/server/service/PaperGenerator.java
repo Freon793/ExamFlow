@@ -5,5 +5,7 @@ import examflow.common.ExamData.Rules;
 import java.util.List;
 
 public interface PaperGenerator {
-    List<Question> generate(Rules rules, List<Question> available);
+    record Selection(List<Question> selected, double score, String report) {}
+
+    Selection generate(Rules rules, List<Question> available);
 }

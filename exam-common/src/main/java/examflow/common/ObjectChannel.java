@@ -22,7 +22,7 @@ public final class ObjectChannel implements Closeable {
             ExamData.Rules.class, ExamData.Preview.class, ExamData.Plan.class,
             ExamData.Roster.class, ExamData.Cancel.class, ExamData.Exams.class,
             ExamData.Room.class, ExamData.Source.class,
-            ExamData.Quota.class, ExamData.Question[].class, ExamData.ExamInfo.class,
+            ExamData.Targets.class, ExamData.Quota.class, ExamData.Question[].class, ExamData.ExamInfo.class,
             ExamData.ExamInfo[].class);
 
     private final Socket socket;

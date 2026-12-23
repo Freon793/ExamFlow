@@ -118,9 +118,34 @@ public final class ExamDao extends Jdbc {
                 reason, examId);
     }
 
-    public List<ExamInfo> exams(long user, boolean teacher, long id) {
+    public void event(long exam, long teacher, LocalDateTime at, String action, String detail) {
+        update("INSERT INTO exam_event(exam_id,teacher_id,happened_at,action_name,detail) VALUES(?,?,?,?,?)",
+                exam, teacher, at, action, detail);
+    }
+
+    public List<String> history(long exam) {
         return query("""
-            SELECT e.id,e.title,c.name AS course,e.state,
+            SELECT h.happened_at,u.login_name,h.action_name,h.detail FROM exam_event h
+            JOIN user_account u ON u.id=h.teacher_id WHERE h.exam_id=? ORDER BY h.id
+            """, r -> r.getObject(1, LocalDateTime.class) + " UTC  " + r.getString(2)
+                + "  " + r.getString(3) + "  " + r.getString(4), exam);
+    }
+
+    public int archive(long exam, long teacher) {
+        return update("UPDATE exam SET state='ARCHIVED' WHERE id=? AND teacher_id=? AND state='RELEASED'",
+                exam, teacher);
+    }
+
+    public List<ExamInfo> exams(long user, boolean teacher, long id, LocalDateTime now) {
+        return query("""
+            SELECT e.id,e.title,c.name AS course,
+                   CASE WHEN e.state<>'PUBLISHED' THEN e.state
+                        WHEN ? < DATE_SUB(e.start_at,INTERVAL e.wait_min MINUTE) THEN 'PUBLISHED'
+                        WHEN ? < e.start_at THEN 'WAITING'
+                        WHEN ? < DATE_ADD(e.start_at,INTERVAL e.duration_min MINUTE) THEN 'RUNNING'
+                        WHEN EXISTS (SELECT 1 FROM exam_member m JOIN attempt a ON a.member_id=m.id
+                                     WHERE m.exam_id=e.id AND a.state='ANSWERING') THEN 'COLLECTING'
+                        ELSE 'ENDED' END AS state,
                    COALESCE(CAST(TIMESTAMPDIFF(MICROSECOND,'1970-01-01',e.start_at) DIV 1000 AS SIGNED),0) AS start_at,
                    COALESCE(e.duration_min,0) AS duration_min,COALESCE(e.wait_min,0) AS wait_min,
                    COALESCE(e.late_min,0) AS late_min,COALESCE(e.early_min,0) AS early_min,p.total,
@@ -129,9 +154,9 @@ public final class ExamDao extends Jdbc {
             FROM exam e JOIN course c ON e.course_id=c.id JOIN paper p ON p.exam_id=e.id
             """ + (teacher ? " WHERE e.teacher_id=?" :
                 " JOIN exam_member m ON m.exam_id=e.id JOIN user_account a ON a.id=m.student_id"
-                + " WHERE a.id=? AND a.status='ACTIVE' AND e.state IN ('PUBLISHED','RELEASED') AND p.frozen")
+                + " WHERE a.id=? AND a.status='ACTIVE' AND e.state IN ('PUBLISHED','REVIEWING','RELEASED','ARCHIVED') AND p.frozen")
                 + " AND (?=0 OR e.id=?) ORDER BY e.id DESC LIMIT 100",
-                this::info, user, id, id);
+                this::info, now, now, now, user, id, id);
     }
 
     public Student member(long examId, long user) {
