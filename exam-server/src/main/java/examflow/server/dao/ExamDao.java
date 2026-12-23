@@ -9,7 +9,7 @@ import java.util.*;
 public final class ExamDao extends Jdbc {
     public ExamDao(Connection connection) { super(connection); }
     public record Student(long id, String loginName, String name, String className, String status) {}
-    public record Header(long id, long paperId, String state, LocalDateTime startAt, int total) {}
+    public record Header(long id, long paperId, String state, LocalDateTime startAt, int total, int duration) {}
     public record Item(long questionId, int revision, int points) {}
 
     private Student student(ResultSet r) throws SQLException {
@@ -53,10 +53,10 @@ public final class ExamDao extends Jdbc {
 
     public Header header(long examId, long teacher, boolean lock) {
         return one("""
-            SELECT e.id,p.id AS paper_id,e.state,e.start_at,p.total FROM exam e JOIN paper p ON p.exam_id=e.id
+            SELECT e.id,p.id AS paper_id,e.state,e.start_at,p.total,e.duration_min FROM exam e JOIN paper p ON p.exam_id=e.id
             WHERE e.id=? AND e.teacher_id=?
             """ + (lock ? " FOR UPDATE" : ""),
-                r -> new Header(r.getLong(1), r.getLong(2), r.getString(3), r.getObject(4, LocalDateTime.class), r.getInt(5)), examId, teacher);
+                r -> new Header(r.getLong(1), r.getLong(2), r.getString(3), r.getObject(4, LocalDateTime.class), r.getInt(5), r.getInt(6)), examId, teacher);
     }
 
     public List<Item> items(long paperId) {
@@ -129,7 +129,7 @@ public final class ExamDao extends Jdbc {
             FROM exam e JOIN course c ON e.course_id=c.id JOIN paper p ON p.exam_id=e.id
             """ + (teacher ? " WHERE e.teacher_id=?" :
                 " JOIN exam_member m ON m.exam_id=e.id JOIN user_account a ON a.id=m.student_id"
-                + " WHERE a.id=? AND a.status='ACTIVE' AND e.state='PUBLISHED' AND p.frozen")
+                + " WHERE a.id=? AND a.status='ACTIVE' AND e.state IN ('PUBLISHED','RELEASED') AND p.frozen")
                 + " AND (?=0 OR e.id=?) ORDER BY e.id DESC LIMIT 100",
                 this::info, user, id, id);
     }

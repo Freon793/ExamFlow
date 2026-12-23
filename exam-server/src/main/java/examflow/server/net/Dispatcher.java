@@ -1,6 +1,9 @@
 package examflow.server.net;
 
 import examflow.common.Message;
+import examflow.common.Results.*;
+import examflow.server.service.ResultService;
+import examflow.server.service.SubmissionService;
 import examflow.common.Taking.*;
 import examflow.server.service.AttemptService;
 import examflow.common.ExamData.*;
@@ -35,8 +38,16 @@ final class Dispatcher {
     private final ExamService exams;
 
     private final AttemptService attempts;
+    private final ResultService results;
+    private final SubmissionService submissions;
+
+    void collectDue() {
+        submissions.collectDue();
+    }
 
     Dispatcher(AccountService accounts, BankService bank, ExamService exams, AttemptService attempts) {
+        results = new ResultService(attempts.tx(), attempts.clock());
+        submissions = new SubmissionService(attempts.tx(), attempts.clock(), online::containsKey);
         this.attempts = attempts;
         this.bank = bank;
         this.exams = exams;
@@ -120,9 +131,20 @@ final class Dispatcher {
         if (user == null) return request.error("请先登录。");
         long actor = user.id();
         if (request.type() == Type.EXAMS) return request.ok("我的考试", exams.list(user));
+        if (request.type() == Type.REVIEW) {
+            return request.ok("查卷", results.review(user, data(request, Review.class)));
+        }
         if (user.role() == Role.STUDENT) {
             return switch (request.type()) {
-                case WAIT_ROOM -> request.ok("身份已核验", exams.room(actor, data(request, Id.class).id(), false));
+                case RECEIPT, WAIT_ROOM -> {
+                    long exam = data(request, Id.class).id();
+                    Receipt receipt = submissions.receipt(actor, exam);
+                    if (receipt != null) yield request.ok("已交卷", receipt);
+                    if (request.type() == Type.RECEIPT) yield request.error("暂无交卷回执。");
+                    yield request.ok("身份已核验", exams.room(actor, exam, false));
+                }
+                case SUBMIT -> request.ok("已交卷",
+                        submissions.submit(actor, session.exam, session.device, data(request, Submit.class)));
                 case ENTER -> {
                     long exam = data(request, Id.class).id();
                     var sheet = attempts.enter(actor, exam, session.device);
@@ -135,6 +157,14 @@ final class Dispatcher {
             };
         }
         return switch (request.type()) {
+            case STATS -> {
+                var page = data(request, Monitor.class);
+                yield request.ok("成绩统计", results.stats(actor, page.exam(), page.offset()));
+            }
+            case RELEASE -> {
+                results.release(actor, data(request, Id.class).id());
+                yield request.ok("成绩已统一发布。", null);
+            }
             case MONITOR -> request.ok("监考", attempts.monitor(actor, data(request, Monitor.class), online::containsKey));
             case COURSES -> {
                 var names = bank.courses();

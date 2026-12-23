@@ -18,6 +18,7 @@ public final class ExamServer implements AutoCloseable {
     private final ExecutorService readers = new ThreadPoolExecutor(0, 32, 30, TimeUnit.SECONDS,
             new SynchronousQueue<>());
     private final ExecutorService workers = Executors.newFixedThreadPool(4);
+    private final ScheduledExecutorService collector = Executors.newSingleThreadScheduledExecutor();
     private final Thread acceptor;
 
     public ExamServer(String host, int port, Database database) throws IOException {
@@ -27,6 +28,8 @@ public final class ExamServer implements AutoCloseable {
                 new AttemptService(tx, Clock.systemUTC()));
         listener = new ServerSocket(port, 32, InetAddress.getByName(host));
         acceptor = new Thread(this::accept, "exam-accept");
+        dispatcher.collectDue();
+        collector.scheduleWithFixedDelay(dispatcher::collectDue, 1, 1, TimeUnit.SECONDS);
         acceptor.start();
     }
 
@@ -79,16 +82,19 @@ public final class ExamServer implements AutoCloseable {
 
     @Override public void close() throws IOException {
         listener.close();
+        collector.shutdown();
         try {
             acceptor.join();
             for (Socket socket : sockets) socket.close();
             readers.shutdown();
             workers.shutdown();
+            collector.awaitTermination(10, TimeUnit.SECONDS);
             workers.awaitTermination(10, TimeUnit.SECONDS);
             readers.awaitTermination(10, TimeUnit.SECONDS);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         } finally {
+            collector.shutdownNow();
             readers.shutdownNow();
             workers.shutdownNow();
         }

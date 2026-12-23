@@ -19,6 +19,10 @@ public final class AnswerStore {
         return Path.of(System.getProperty("examflow.home", ".examflow"));
     }
 
+    public static void clear(long user, long exam, long attempt) throws IOException {
+        Files.deleteIfExists(root().resolve(user + "-" + exam + "-" + attempt + ".properties"));
+    }
+
     public static String device() throws IOException {
         Files.createDirectories(root());
         Path path = root().resolve("device");

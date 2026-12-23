@@ -4,6 +4,7 @@ import examflow.client.net.ExamClient;
 import examflow.common.ConsoleInput;
 import examflow.common.ExamData.*;
 import examflow.common.Message;
+import examflow.common.Results.Receipt;
 import examflow.common.Message.*;
 
 import java.io.IOException;
@@ -21,9 +22,9 @@ final class ExamView {
     private final ConsoleInput input;
     private final ExamClient client;
 
-    private final long user;
+    private final Profile user;
 
-    ExamView(ConsoleInput input, ExamClient client, long user) {
+    ExamView(ConsoleInput input, ExamClient client, Profile user) {
         this.user = user;
         this.input = input;
         this.client = client;
@@ -38,10 +39,13 @@ final class ExamView {
                     case "3" -> manage();
                     case "4" -> names(CLASS_LIST);
                     case "5" -> monitor();
+                    case "6" -> results();
                     default -> System.out.println("请输入菜单中的编号。");
                 }
             } else if ("1".equals(key)) {
                 waiting();
+            } else if ("2".equals(key)) {
+                results();
             } else System.out.println("请输入菜单中的编号。");
         } catch (DateTimeException e) {
             System.out.println("日期无效，请按 年-月-日 时:分 输入。");
@@ -239,6 +243,7 @@ final class ExamView {
         }
         for (var e : exams.rows()) {
             String state = switch (e.state()) {
+                case "RELEASED" -> "成绩已发布";
                 case "DRAFT" -> "草稿";
                 case "CANCELLED" -> "已取消";
                 default -> "已发布";
@@ -336,12 +341,22 @@ final class ExamView {
         }
     }
 
+    private void results() throws IOException {
+        if (!list()) return;
+        long id = Long.parseLong(input.read("场次编号（0 返回）"));
+        if (id > 0) new ResultView(input, client).run(id, user);
+    }
+
     private void waiting() throws IOException {
         if (!list()) return;
         long id = Long.parseLong(input.read("场次编号（0 返回）"));
         if (id == 0) return;
         while (client.connected()) {
             Message reply = client.request(WAIT_ROOM, new Id(id));
+            if (reply.data() instanceof Receipt receipt) {
+                ResultView.show(receipt, user.id(), id);
+                return;
+            }
             if (!(reply.data() instanceof Room room)) {
                 System.out.println(reply.message());
                 return;
@@ -366,7 +381,7 @@ final class ExamView {
                 }
             }
             if ("2".equals(choice) || "3".equals(choice)) {
-                new AnswerView(input, client).run(user, id);
+                new AnswerView(input, client).run(user.id(), id);
                 return;
             }
         }

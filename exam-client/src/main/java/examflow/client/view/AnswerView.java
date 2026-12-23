@@ -6,6 +6,7 @@ import examflow.common.ConsoleInput;
 import examflow.common.ExamData.Id;
 import examflow.common.Message;
 import examflow.common.Taking;
+import examflow.common.Results.*;
 import examflow.common.Taking.*;
 
 import java.io.IOException;
@@ -57,7 +58,7 @@ final class AnswerView {
         }
         store = new AnswerStore(AnswerStore.root(), user, exam, sheet, items);
         if (store.conflict()) System.out.println("缓存损坏或同版冲突，已恢复服务端确认记录。");
-        System.out.println("进入答题。P 上题  N 下题  G 跳转  M 标记  R 清空  T 答题卡  Q 暂离");
+        System.out.println("进入答题。P 上题  N 下题  G 跳转  M 标记  R 清空  T 答题卡  S 交卷  Q 暂离");
         timer.scheduleWithFixedDelay(() -> sync(sheet.deadline()), 0, 2, TimeUnit.SECONDS);
         try {
             int pos = 0;
@@ -67,6 +68,9 @@ final class AnswerView {
                 String command = input.read("答案或指令").toUpperCase(Locale.ROOT);
                 if (stopped || remaining() == 0) break;
                 switch (command) {
+                    case "S" -> {
+                        if (submit(sheet, user, exam)) return;
+                    }
                     case "Q" -> {
                         System.out.println("已暂离，待同步答案保留在本机，考试继续计时。");
                         return;
@@ -98,7 +102,10 @@ final class AnswerView {
                     }
                 }
             }
-            if (remaining() == 0) System.out.println("已到截止时间，停止作答。");
+            if (remaining() == 0) {
+                System.out.println("已到截止时间，停止作答。可在回执与成绩中确认收卷。");
+                if (client.connected()) new ResultView(input, client).receipt(user, exam);
+            }
         } finally {
             timer.shutdownNow();
             try {
@@ -109,7 +116,32 @@ final class AnswerView {
         }
     }
 
-    private void sync(long deadline) {
+    private boolean submit(Sheet sheet, long user, long exam) throws IOException {
+        sync(sheet.deadline());
+        long blank = items.stream().filter(item -> store.value(item).isEmpty()).count();
+        int pending = store.queue().size();
+        System.out.printf("已答 %d  未答 %d  待同步 %d%n", items.size() - blank, blank, pending);
+        if (stopped || !client.connected() || pending > 0) {
+            System.out.println("暂不能交卷，请检查连接及同步状态。");
+            return false;
+        }
+        if (!"1".equals(input.read("[1] 确认交卷，交卷后不能修改 [0] 返回"))) return false;
+        try {
+            var reply = client.request(SUBMIT, new Submit(sheet.attempt(), sheet.session()));
+            if (reply.data() instanceof Receipt receipt) {
+                stopped = true;
+                ResultView.show(receipt, user, exam);
+                return true;
+            }
+            System.out.println(reply.message());
+            return false;
+        } catch (IOException e) {
+            System.out.println("未收到交卷确认。重连后请先在回执与成绩中核对。");
+            throw e;
+        }
+    }
+
+    private synchronized void sync(long deadline) {
         if (stopped) return;
         if (remaining() == 0) {
             stopped = true;

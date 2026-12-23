@@ -2,6 +2,7 @@ package examflow.server;
 
 import examflow.common.ExamData.*;
 import examflow.common.Message;
+import examflow.common.Results.*;
 import examflow.common.Taking.*;
 import examflow.common.Message.*;
 import examflow.common.ObjectChannel;
@@ -307,6 +308,184 @@ class ExamIntegrationTest {
             assertFalse(call(a, ENTER, id).success());
             assertFalse(call(b, SAVE_ANSWER, new Answer(second.attempt(), second.session(),
                     second.items()[2].id(), 2, "1")).success());
+        }
+    }
+
+    private long started() throws Exception {
+        long exam = draft();
+        exams.publish(owner, exams.check(owner, plan(exam, "", "")), exam);
+        moveStart(exam, 1);
+        return exam;
+    }
+
+    private String letter(Item item, String text) {
+        int i = Arrays.asList(item.options()).indexOf(text);
+        assertTrue(i >= 0);
+        return String.valueOf((char) ('A' + i));
+    }
+
+    private void answer(ObjectChannel channel, Sheet sheet, int index, String value) throws Exception {
+        var input = new Answer(sheet.attempt(), sheet.session(), sheet.items()[index].id(), 1, value);
+        assertTrue(call(channel, SAVE_ANSWER, input).success());
+    }
+
+    @Test void manualAndOfflineCollectionReviewAndRelease() throws Exception {
+        activate(student);
+        activate(other);
+        accounts.enroll(teacher + "B", "缺考生", group);
+        long exam = started();
+        Id id = new Id(exam);
+        try (var a = connect(); var b = connect(); var t = connect()) {
+            call(t, LOGIN, new Login(teacher, password));
+            call(a, LOGIN, new Login(student, password));
+            call(b, LOGIN, new Login(other, password));
+            Sheet first = (Sheet) call(a, ENTER, id).data();
+            Sheet second = (Sheet) call(b, ENTER, id).data();
+            var submit = new Submit(first.attempt(), first.session());
+            assertFalse(call(a, SUBMIT, submit).success());
+            String single = letter(first.items()[0], "甲");
+            answer(a, first, 0, single);
+            answer(a, first, 1, letter(first.items()[1], "丙"));
+            answer(a, first, 2, "1");
+            answer(b, second, 1, letter(second.items()[1], "丙") + letter(second.items()[1], "甲"));
+            moveStart(exam, 35);
+            assertFalse(call(b, SUBMIT, submit).success());
+            var receipt = (Receipt) call(a, SUBMIT, submit).data();
+            assertFalse(receipt.automatic());
+            assertEquals(receipt, call(a, SUBMIT, submit).data());
+            assertEquals(receipt, call(a, WAIT_ROOM, id).data());
+            assertFalse(call(a, SAVE_ANSWER, new Answer(first.attempt(), first.session(),
+                    first.items()[0].id(), 2, "")).success());
+            assertFalse(call(t, RELEASE, id).success());
+            assertTrue(call(b, LOGOUT, null).success());
+            moveStart(exam, 121);
+            var submissions = new SubmissionService(new Transactions(db), Clock.systemUTC(), uid -> false);
+            submissions.collectDue();
+            call(b, LOGIN, new Login(other, password));
+            var auto = (Receipt) call(b, RECEIPT, id).data();
+            assertTrue(auto.automatic() && auto.abnormal());
+            Review mine = new Review(exam, student, false, 0);
+            assertNull(call(a, REVIEW, mine).data());
+            assertFalse(call(a, RELEASE, id).success());
+            assertFalse(call(a, STATS, new Monitor(exam, 0)).success());
+            var stats = (Details) call(t, STATS, new Monitor(exam, 0)).data();
+            assertTrue(stats.title().contains("应考 3  实考 2  缺考 1"));
+            assertTrue(stats.title().contains("最高 8.00  最低 4.00  平均 6.00"));
+            assertTrue(Arrays.stream(stats.lines()).anyMatch(line -> line.contains("第 2 题  满分 4  均分 3.00")));
+            assertTrue(Arrays.stream(stats.lines()).anyMatch(line -> line.contains("离线异常")));
+            assertTrue(call(t, REVIEW, mine).success());
+            assertTrue(call(t, RELEASE, id).success());
+            assertFalse(call(t, RELEASE, id).success());
+            assertFalse(call(b, REVIEW, mine).success());
+            Details details = (Details) call(a, REVIEW, mine).data();
+            assertEquals(3, details.lines().length);
+            assertTrue(details.lines()[0].contains("正确答案 " + single));
+            assertTrue(details.lines()[0].contains(single + ". 甲"));
+            Details mistakes = (Details) call(a, REVIEW, new Review(exam, student, true, 0)).data();
+            assertEquals(1, mistakes.lines().length);
+            assertTrue(mistakes.lines()[0].contains("得分 2.00/4"));
+            assertEquals(receipt, call(a, RECEIPT, id).data());
+        }
+    }
+
+    @Test void emptyExamAndOtherTeacher() throws Exception {
+        activate(student);
+        long exam = started();
+        moveStart(exam, 121);
+        var results = new ResultService(new Transactions(db), Clock.systemUTC());
+        var stats = results.stats(owner, exam, 0);
+        assertTrue(stats.title().contains("实考 0  缺考 1  暂无数据"));
+        assertThrows(BusinessException.class, () -> results.stats(owner + 1, exam, 0));
+        assertThrows(BusinessException.class, () -> results.release(owner + 1, exam));
+        results.release(owner, exam);
+    }
+
+    @Test void restartCollectsBlankPaperAndKeepsReceipt() throws Exception {
+        activate(student);
+        long exam = started();
+        var login = new Login(student, password);
+        long uid = accounts.login(login).id();
+        var tx = new Transactions(db);
+        var sheet = new AttemptService(tx, Clock.systemUTC()).enter(uid, exam, login.device());
+        server.close();
+        moveStart(exam, 121);
+        var results = new ResultService(tx, Clock.systemUTC());
+        assertThrows(BusinessException.class, () -> results.release(owner, exam));
+        server = new ExamServer("127.0.0.1", 0, db);
+        var stats = results.stats(owner, exam, 0);
+        assertTrue(stats.lines()[0].contains("白卷"));
+        assertTrue(stats.title().contains("实考 1  缺考 0"));
+        var submissions = new SubmissionService(tx, Clock.systemUTC(), user -> false);
+        var receipt = submissions.receipt(uid, exam);
+        assertTrue(receipt.abnormal());
+        assertEquals(receipt, submissions.submit(uid, exam, login.device(), new Submit(sheet.attempt(), sheet.session())));
+    }
+
+    @Test void failedMarkRollsBackAndConcurrentCollectionCommitsOnce() throws Exception {
+        activate(student);
+        long exam = started();
+        var login = new Login(student, password);
+        long uid = accounts.login(login).id();
+        var tx = new Transactions(db);
+        var attempts = new AttemptService(tx, Clock.systemUTC());
+        var sheet = attempts.enter(uid, exam, login.device());
+        var input = new Submit(sheet.attempt(), sheet.session());
+        attempts.save(uid, exam, login.device(), new Answer(sheet.attempt(), sheet.session(),
+                sheet.items()[2].id(), 1, "1"));
+        server.close();
+        moveStart(exam, 35);
+        var service = new SubmissionService(tx, Clock.systemUTC(), who -> true);
+        try (var c = db.open();
+             var fault = c.prepareStatement("UPDATE attempt_item SET earned=? WHERE id=?");
+             var count = c.prepareStatement("SELECT COUNT(earned) FROM attempt_item WHERE attempt_id=?")) {
+            // 让最后一项的防重复写入检查失败，确认前两项没有单独提交。
+            fault.setInt(1, 0);
+            fault.setLong(2, sheet.items()[2].id());
+            assertEquals(1, fault.executeUpdate());
+            assertThrows(IllegalStateException.class, () -> service.submit(uid, exam, login.device(), input));
+            assertNull(service.receipt(uid, exam));
+            count.setLong(1, sheet.attempt());
+            try (var rows = count.executeQuery()) {
+                assertTrue(rows.next());
+                assertEquals(1, rows.getInt(1));
+            }
+            fault.setNull(1, java.sql.Types.DECIMAL);
+            fault.executeUpdate();
+        }
+        moveStart(exam, 121);
+        var pool = Executors.newFixedThreadPool(3);
+        var barrier = new CyclicBarrier(3);
+        Callable<Receipt> manual = () -> {
+            barrier.await();
+            return service.submit(uid, exam, login.device(), input);
+        };
+        try {
+            var first = pool.submit(manual);
+            var second = pool.submit(manual);
+            var scan = pool.submit(() -> {
+                barrier.await();
+                service.collectDue();
+                return service.receipt(uid, exam);
+            });
+            assertEquals(first.get(), second.get());
+            assertEquals(first.get(), scan.get());
+            assertTrue(first.get().automatic());
+            assertFalse(first.get().abnormal());
+        } finally {
+            pool.shutdownNow();
+        }
+        try (var c = db.open(); var check = c.prepareStatement("""
+                SELECT a.score,SUM(i.earned),COUNT(i.earned) FROM attempt a JOIN attempt_item i ON i.attempt_id=a.id
+                WHERE a.id=? AND a.state='SUBMITTED' GROUP BY a.id,a.score
+                """)) {
+            check.setLong(1, sheet.attempt());
+            try (var rows = check.executeQuery()) {
+                assertTrue(rows.next());
+                assertEquals(4, rows.getInt(1));
+                assertEquals(rows.getBigDecimal(1), rows.getBigDecimal(2));
+                assertEquals(3, rows.getInt(3));
+                assertFalse(rows.next());
+            }
         }
     }
 

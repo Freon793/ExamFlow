@@ -10,7 +10,7 @@ public final class Taking {
     public record Answer(long attempt, int session, long item, int revision, String value) implements Message.Payload {}
     public record Ack(long item, int revision, String value, boolean conflict) implements Message.Payload {}
 
-    // 仅含显示顺序下的选项和本人答案。原始映射、标准答案与解析始终留在服务端。
+    // 仅含显示顺序下的选项和本人答案。答题期间不传输原始映射、标准答案和解析。
     public record Item(long id, int number, Kind kind, int points, String stem, String[] options,
                        String answer, int revision) implements Serializable {}
     public record Sheet(long attempt, int session, long deadline, int count, Item[] items) implements Message.Payload {}

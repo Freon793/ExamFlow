@@ -11,6 +11,7 @@ import java.util.Set;
 public final class ObjectChannel implements Closeable {
     static final int MAX_BYTES = 64 * 1024;
     private static final Set<Class<?>> ALLOWED = Set.of(
+            Results.Submit.class, Results.Receipt.class, Results.Review.class, Results.Details.class,
             Taking.Page.class, Taking.Answer.class, Taking.Ack.class, Taking.Sheet.class,
             Taking.Item.class, Taking.Item[].class, Taking.Monitor.class, Taking.Report.class, ExamData.Kind.class,
             Message.class, Message.Type.class, Message.Role.class, Enum.class,

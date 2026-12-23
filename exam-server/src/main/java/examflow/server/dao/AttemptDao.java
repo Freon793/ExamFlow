@@ -9,21 +9,26 @@ import java.util.List;
 public final class AttemptDao extends Jdbc {
     public AttemptDao(Connection connection) { super(connection); }
 
-    public record Access(long member, long paper, LocalDateTime start, int duration, int late) {}
+    public record Access(long member, long paper, LocalDateTime start, int duration, int late, int early) {}
     public record Attempt(long id, String device, int version, String state) {}
     public record Source(long id, Kind kind, boolean shuffle) {}
     public record Progress(long student, String login, String name, String state, int answered, int count) {}
 
     // 对名单行加锁，首次入场时即使尚无答卷也能串行处理。
     public Access access(long exam, long user) {
+        return access(exam, user, true);
+    }
+
+    // 即使考生账号停用，定时任务仍须处理已经开始的答卷。
+    public Access access(long exam, long user, boolean requireActive) {
         return one("""
-            SELECT m.id,p.id,e.start_at,e.duration_min,e.late_min
+            SELECT m.id,p.id,e.start_at,e.duration_min,e.late_min,e.early_min
             FROM exam_member m JOIN user_account u ON u.id=m.student_id
             JOIN exam e ON e.id=m.exam_id JOIN paper p ON p.exam_id=e.id
-            WHERE e.id=? AND u.id=? AND u.status='ACTIVE' AND e.state='PUBLISHED' AND p.frozen
+            WHERE e.id=? AND u.id=? AND (?=FALSE OR u.status='ACTIVE') AND e.state='PUBLISHED' AND p.frozen
             FOR UPDATE OF m
             """, r -> new Access(r.getLong(1), r.getLong(2), r.getObject(3, LocalDateTime.class),
-                r.getInt(4), r.getInt(5)), exam, user);
+                r.getInt(4), r.getInt(5), r.getInt(6)), exam, user, requireActive);
     }
 
     public Attempt lock(long member) {

@@ -8,14 +8,16 @@ public record Message(long requestId, Type type, boolean success, String message
     public enum Type {
         HEARTBEAT, ACTIVATE, LOGIN, LOGOUT, PROFILE, CLASS_LIST, RESPONSE, REPLACED,
         COURSES, SEARCH, QUESTION, CREATE_QUESTION, EDIT_QUESTION, SET_ENABLED, DELETE_QUESTION,
-        GENERATE, PREVIEW_PAGE, SAVE_DRAFT, CHECK_ROSTER, ROSTER_PAGE, PUBLISH, CANCEL, EXAMS, WAIT_ROOM, ENTER, SHEET_PAGE, SAVE_ANSWER, MONITOR
+        GENERATE, PREVIEW_PAGE, SAVE_DRAFT, CHECK_ROSTER, ROSTER_PAGE, PUBLISH, CANCEL, EXAMS, WAIT_ROOM, ENTER, SHEET_PAGE, SAVE_ANSWER, MONITOR,
+        SUBMIT, RECEIPT, STATS, REVIEW, RELEASE
     }
     public enum Role { TEACHER, STUDENT }
 
     public sealed interface Payload extends Serializable permits Login, Activation, Profile, Classes,
             ExamData.Question, ExamData.Search, ExamData.Questions, ExamData.Change, ExamData.Id, ExamData.Text,
             ExamData.Rules, ExamData.Preview, ExamData.Plan, ExamData.Roster, ExamData.Cancel, ExamData.Exams, ExamData.Room,
-            Taking.Page, Taking.Answer, Taking.Ack, Taking.Sheet, Taking.Monitor, Taking.Report {}
+            Taking.Page, Taking.Answer, Taking.Ack, Taking.Sheet, Taking.Monitor, Taking.Report,
+            Results.Submit, Results.Receipt, Results.Review, Results.Details {}
 
     public record Login(String loginName, String password, String device) implements Payload {
         public Login(String loginName, String password) {

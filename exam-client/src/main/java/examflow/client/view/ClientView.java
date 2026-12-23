@@ -54,11 +54,11 @@ public final class ClientView {
     private void home(ExamClient client, Profile profile) throws IOException {
         boolean teacher = profile.role() == Role.TEACHER;
         showProfile(profile);
-        var exam = new ExamView(input, client, profile.id());
+        var exam = new ExamView(input, client, profile);
         while (client.connected()) {
             String choice = input.read(teacher
-                    ? "[1] 题库 [2] 组卷与预览 [3] 场次与发布 [4] 查看班级 [5] 实时监考 [9] 本人信息 [0] 退出登录"
-                    : "[1] 我的考试 [9] 本人信息 [0] 退出登录");
+                    ? "[1] 题库 [2] 组卷与预览 [3] 场次与发布 [4] 查看班级 [5] 实时监考 [6] 成绩复核与发布 [9] 本人信息 [0] 退出登录"
+                    : "[1] 我的考试 [2] 回执与成绩 [9] 本人信息 [0] 退出登录");
             if (!client.connected()) return;
             if ("0".equals(choice)) {
                 System.out.println(client.request(Type.LOGOUT, null).message());
