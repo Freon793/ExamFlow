@@ -21,7 +21,10 @@ final class ExamView {
     private final ConsoleInput input;
     private final ExamClient client;
 
-    ExamView(ConsoleInput input, ExamClient client) {
+    private final long user;
+
+    ExamView(ConsoleInput input, ExamClient client, long user) {
+        this.user = user;
         this.input = input;
         this.client = client;
     }
@@ -34,6 +37,7 @@ final class ExamView {
                     case "2" -> generate();
                     case "3" -> manage();
                     case "4" -> names(CLASS_LIST);
+                    case "5" -> monitor();
                     default -> System.out.println("请输入菜单中的编号。");
                 }
             } else if ("1".equals(key)) {
@@ -297,6 +301,41 @@ final class ExamView {
         }
     }
 
+    private void monitor() throws IOException {
+        if (!list()) return;
+        long id = Long.parseLong(input.read("监考场次编号"));
+        int refresh = 0;
+        int offset = 0;
+        while (call(MONITOR, new examflow.common.Taking.Monitor(id, offset)) instanceof examflow.common.Taking.Report report) {
+            System.out.printf("应考 %d  已入场 %d  未入场 %d  答题中 %d  已交卷 %d  入场后离线 %d%n",
+                    report.expected(), report.entered(), report.expected() - report.entered(),
+                    report.entered() - report.submitted(), report.submitted(), report.offline());
+            for (String line : report.lines()) System.out.println(line);
+            offset += report.lines().length;
+            if (offset < report.expected() && report.lines().length > 0) continue;
+            offset = 0;
+            if (refresh == 0) {
+                String choice = input.read("[1] 刷新 [2] 连续刷新五次（每 2 秒） [0] 返回");
+                if (choice.equals("0")) return;
+                if (choice.equals("2")) refresh = 5;
+            }
+            if (refresh > 0) {
+                refresh--;
+                if (!pause(2000)) return;
+            }
+        }
+    }
+
+    private boolean pause(long millis) {
+        try {
+            Thread.sleep(millis);
+            return true;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+    }
+
     private void waiting() throws IOException {
         if (!list()) return;
         long id = Long.parseLong(input.read("场次编号（0 返回）"));
@@ -312,9 +351,24 @@ final class ExamView {
                     room.className(), exam.title(), exam.itemCount(), exam.total());
             System.out.printf("开考 %s  时长 %d 分钟  距开考 %d 秒  连接正常%n", time(exam.startAt()),
                     exam.durationMin(), Math.max(0, (exam.startAt() - reply.timestamp() + 999) / 1000));
-            String choice = input.read("[1] 刷新 [2] 请求入场 [0] 返回");
+            long received = System.nanoTime();
+            String choice = input.read("[1] 刷新 [2] 入场或续考 [3] 等待自动开考 [0] 返回");
             if ("0".equals(choice)) return;
-            if ("2".equals(choice)) call(ENTER, new Id(id));
+            if ("3".equals(choice)) {
+                long startTick = received + (exam.startAt() - reply.timestamp()) * 1_000_000L;
+                while (client.connected()) {
+                    long delay = (startTick - System.nanoTime()) / 1_000_000L;
+                    if (delay <= 0) break;
+                    if (delay < 10_000 || delay % 30_000 < 1000) {
+                        System.out.println("距自动开考 " + (delay + 999) / 1000 + " 秒");
+                    }
+                    if (!pause(Math.min(delay, 1000))) return;
+                }
+            }
+            if ("2".equals(choice) || "3".equals(choice)) {
+                new AnswerView(input, client).run(user, id);
+                return;
+            }
         }
     }
 }

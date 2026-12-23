@@ -30,7 +30,7 @@ public final class ClientView {
             if (!client.connected()) break;
             switch (choice) {
                 case "1" -> {
-                    var login = new Login(input.read("账号或学号"), input.secret("密码"));
+                    var login = new Login(input.read("账号或学号"), input.secret("密码"), examflow.client.dao.AnswerStore.device());
                     Message reply = client.request(Type.LOGIN, login);
                     System.out.println(reply.message());
                     if (reply.success() && reply.data() instanceof Profile profile) {
@@ -54,10 +54,10 @@ public final class ClientView {
     private void home(ExamClient client, Profile profile) throws IOException {
         boolean teacher = profile.role() == Role.TEACHER;
         showProfile(profile);
-        var exam = new ExamView(input, client);
+        var exam = new ExamView(input, client, profile.id());
         while (client.connected()) {
             String choice = input.read(teacher
-                    ? "[1] 题库 [2] 组卷与预览 [3] 场次与发布 [4] 查看班级 [9] 本人信息 [0] 退出登录"
+                    ? "[1] 题库 [2] 组卷与预览 [3] 场次与发布 [4] 查看班级 [5] 实时监考 [9] 本人信息 [0] 退出登录"
                     : "[1] 我的考试 [9] 本人信息 [0] 退出登录");
             if (!client.connected()) return;
             if ("0".equals(choice)) {

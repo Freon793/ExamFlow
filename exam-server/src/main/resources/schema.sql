@@ -114,3 +114,34 @@ CREATE TABLE IF NOT EXISTS exam_member (
     FOREIGN KEY (exam_id) REFERENCES exam(id),
     FOREIGN KEY (student_id) REFERENCES user_account(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+
+CREATE TABLE IF NOT EXISTS attempt (
+    id BIGINT PRIMARY KEY AUTO_INCREMENT,
+    member_id BIGINT NOT NULL UNIQUE,
+    paper_id BIGINT NOT NULL,
+    device CHAR(36) NOT NULL,
+    session_ver INT NOT NULL DEFAULT 1,
+    state VARCHAR(16) NOT NULL DEFAULT 'ANSWERING',
+    started_at DATETIME(3) NOT NULL,
+    submitted_at DATETIME(3),
+    submit_kind VARCHAR(16),
+    score DECIMAL(8,2),
+    abnormal BOOLEAN NOT NULL DEFAULT FALSE,
+    FOREIGN KEY (member_id) REFERENCES exam_member(id),
+    FOREIGN KEY (paper_id) REFERENCES paper(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+
+CREATE TABLE IF NOT EXISTS attempt_item (
+    id BIGINT PRIMARY KEY AUTO_INCREMENT,
+    attempt_id BIGINT NOT NULL,
+    paper_item_id BIGINT NOT NULL,
+    display_no INT NOT NULL,
+    option_order VARCHAR(4) NOT NULL,
+    answer VARCHAR(4) NOT NULL DEFAULT '',
+    revision INT NOT NULL DEFAULT 0,
+    earned DECIMAL(8,2),
+    UNIQUE (attempt_id, display_no),
+    UNIQUE (attempt_id, paper_item_id),
+    FOREIGN KEY (attempt_id) REFERENCES attempt(id),
+    FOREIGN KEY (paper_item_id) REFERENCES paper_item(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;

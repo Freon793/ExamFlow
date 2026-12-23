@@ -70,7 +70,7 @@ public final class ExamClient implements AutoCloseable {
                 if (future != null) future.complete(message);
             }
         } catch (IOException e) {
-            if (!closed) notice.accept("连接已断开，按回车返回。");
+            if (!closed) notice.accept("连接已断开，答题时可继续暂存，输入 Q 后重连。");
         } finally {
             close();
         }

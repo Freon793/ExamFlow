@@ -21,6 +21,7 @@ local.properties
 
 # Runtime data and private exam materials belong outside the source tree
 /runtime/
+.examflow/
 /private-data/
 logs/
 *.log

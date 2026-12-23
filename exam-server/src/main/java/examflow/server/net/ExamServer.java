@@ -20,10 +20,11 @@ public final class ExamServer implements AutoCloseable {
     private final ExecutorService workers = Executors.newFixedThreadPool(4);
     private final Thread acceptor;
 
-    public ExamServer(String host, int port, Database factory) throws IOException {
-        var tx = new Transactions(factory);
-        dispatcher = new Dispatcher(new AccountService(factory), new BankService(tx),
-                new ExamService(tx, new RandomPaperGenerator(), Clock.systemUTC()));
+    public ExamServer(String host, int port, Database database) throws IOException {
+        var tx = new Transactions(database);
+        dispatcher = new Dispatcher(new AccountService(database), new BankService(tx),
+                new ExamService(tx, new RandomPaperGenerator(), Clock.systemUTC()),
+                new AttemptService(tx, Clock.systemUTC()));
         listener = new ServerSocket(port, 32, InetAddress.getByName(host));
         acceptor = new Thread(this::accept, "exam-accept");
         acceptor.start();

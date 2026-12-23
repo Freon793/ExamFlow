@@ -2,6 +2,7 @@ package examflow.server;
 
 import examflow.common.ExamData.*;
 import examflow.common.Message;
+import examflow.common.Taking.*;
 import examflow.common.Message.*;
 import examflow.common.ObjectChannel;
 import examflow.server.dao.Database;
@@ -68,6 +69,8 @@ class ExamIntegrationTest {
             String examIds = "(SELECT id FROM exam WHERE course_id=" + courseId + ")";
             String topicIds = "(SELECT id FROM knowledge WHERE course_id=" + courseId + ")";
             for (var sql : List.of(
+                    "DELETE FROM attempt_item WHERE attempt_id IN (SELECT a.id FROM attempt a JOIN exam_member m ON a.member_id=m.id WHERE m.exam_id IN " + examIds + ")",
+                    "DELETE FROM attempt WHERE member_id IN (SELECT id FROM exam_member WHERE exam_id IN " + examIds + ")",
                     "DELETE FROM exam_member WHERE exam_id IN " + examIds,
                     "DELETE FROM paper_item WHERE paper_id IN (SELECT id FROM paper WHERE exam_id IN " + examIds + ")",
                     "DELETE FROM paper WHERE exam_id IN " + examIds,
@@ -234,6 +237,76 @@ class ExamIntegrationTest {
                 assertTrue(rows.next());
                 assertEquals(0, rows.getInt(1));
             }
+        }
+    }
+
+    private void moveStart(long id, int elapsed) throws Exception {
+        try (var connection = db.open();
+             var statement = connection.prepareStatement(
+                     "UPDATE exam SET start_at=DATE_SUB(UTC_TIMESTAMP(3),INTERVAL ? MINUTE) WHERE id=?")) {
+            statement.setInt(1, elapsed);
+            statement.setLong(2, id);
+            assertEquals(1, statement.executeUpdate());
+        }
+    }
+
+    @Test void twoStudentsResumeWithStableMappingAndVersionedAnswers() throws Exception {
+        activate(student);
+        activate(other);
+        long exam = draft();
+        exams.publish(owner, exams.check(owner, plan(exam, "", "")), exam);
+        Id id = new Id(exam);
+        Login login = new Login(student, password);
+        try (var teacherChannel = connect(); var a = connect(); var b = connect()) {
+            assertTrue(call(teacherChannel, LOGIN, new Login(teacher, password)).success());
+            assertTrue(call(a, LOGIN, login).success());
+            assertTrue(call(b, LOGIN, new Login(other, password)).success());
+            assertFalse(call(a, ENTER, id).success());
+            moveStart(exam, 1);
+            Sheet first = (Sheet) call(a, ENTER, id).data();
+            Sheet second = (Sheet) call(b, ENTER, id).data();
+            assertNotEquals(first.attempt(), second.attempt());
+            assertEquals(3, first.count());
+            assertEquals(0, first.items()[2].options().length);
+            assertEquals(Set.of("甲", "乙", "丙", "丁"), Set.of(first.items()[0].options()));
+            long item = first.items()[0].id();
+            Answer five = new Answer(first.attempt(), first.session(), item, 5, "B");
+            assertFalse(call(b, SAVE_ANSWER, five).success());
+            assertFalse(call(a, MONITOR, new Monitor(exam, 0)).success());
+            assertTrue(call(a, SAVE_ANSWER, five).success());
+            var stale = new Answer(first.attempt(), first.session(), item, 4, "A");
+            assertEquals(new Ack(item, 5, "B", false), call(a, SAVE_ANSWER, stale).data());
+            assertEquals(new Ack(item, 5, "B", false), call(a, SAVE_ANSWER, five).data());
+            var conflict = new Answer(first.attempt(), first.session(), item, 5, "A");
+            assertEquals(new Ack(item, 5, "B", true), call(a, SAVE_ANSWER, conflict).data());
+            var report = (Report) call(teacherChannel, MONITOR, new Monitor(exam, 0)).data();
+            assertEquals(2, report.entered());
+            assertTrue(Arrays.stream(report.lines()).anyMatch(line -> line.contains("1/3")));
+            try (var foreign = connect()) {
+                assertFalse(call(foreign, LOGIN, new Login(student, password)).success());
+            }
+            assertTrue(call(a, LOGOUT, null).success());
+            assertEquals(1, ((Report) call(teacherChannel, MONITOR, new Monitor(exam, 0)).data()).offline());
+            assertTrue(call(b, SAVE_ANSWER, new Answer(second.attempt(), second.session(),
+                    second.items()[2].id(), 1, "0")).success());
+            moveStart(exam, 35);
+            assertTrue(call(a, LOGIN, login).success());
+            assertTrue(call(a, WAIT_ROOM, id).success());
+            Sheet resume = (Sheet) call(a, ENTER, id).data();
+            assertEquals(first.attempt(), resume.attempt());
+            for (int i = 0; i < 3; i++) {
+                assertEquals(first.items()[i].id(), resume.items()[i].id());
+                assertArrayEquals(first.items()[i].options(), resume.items()[i].options());
+            }
+            assertEquals("B", resume.items()[0].answer());
+            assertFalse(call(a, SAVE_ANSWER, five).success());
+            var clear = new Answer(resume.attempt(), resume.session(), item, 6, "");
+            assertEquals(new Ack(item, 6, "", false), call(a, SAVE_ANSWER, clear).data());
+            assertEquals("", ((Sheet) call(a, ENTER, id).data()).items()[0].answer());
+            moveStart(exam, 121);
+            assertFalse(call(a, ENTER, id).success());
+            assertFalse(call(b, SAVE_ANSWER, new Answer(second.attempt(), second.session(),
+                    second.items()[2].id(), 2, "1")).success());
         }
     }
 

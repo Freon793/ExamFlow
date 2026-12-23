@@ -13,8 +13,8 @@ import java.util.function.Function;
 public final class AccountService {
     private final Transactions transactions;
 
-    public AccountService(Database sessions) {
-        this.transactions = new Transactions(sessions);
+    public AccountService(Database database) {
+        this.transactions = new Transactions(database);
     }
 
     public void addClass(String name) {

@@ -6,6 +6,7 @@ import examflow.common.Message.Role;
 import examflow.server.dao.AccountDao;
 import examflow.server.dao.BankDao;
 import examflow.server.dao.ExamDao;
+import examflow.server.dao.AttemptDao;
 import examflow.server.dao.ExamDao.Header;
 import examflow.server.dao.ExamDao.Student;
 import java.sql.Connection;
@@ -172,7 +173,13 @@ public final class ExamService {
             var exams = dao.exams(student, false, id);
             if (member == null || exams.isEmpty()) throw new BusinessException("不在本场名单内或场次不可用。");
             ExamInfo exam = exams.get(0);
-            checkEntry(exam, clock.millis(), entering);
+            var access = new AttemptDao(session);
+            var info = access.access(id, student);
+            if (info == null) throw new BusinessException("场次不可用。");
+            if (access.lock(info.member()) == null) checkEntry(exam, clock.millis(), entering);
+            else if (clock.millis() >= exam.startAt() + exam.durationMin() * 60_000L) {
+                throw new BusinessException("考试已截止。");
+            }
             return new Room(exam, member.loginName(), member.name(), member.className());
         });
     }
@@ -183,6 +190,6 @@ public final class ExamService {
         if (elapsed >= exam.lateMin() * 60_000L) throw new BusinessException("已超过首次入场时限。");
         if (entering && elapsed < 0) throw new BusinessException("尚未开考，不能获取试题。");
         if (elapsed < -exam.waitMin() * 60_000L) throw new BusinessException("候考室尚未开放。");
-        if (entering) throw new BusinessException("已到开考时间，答题功能将在第三阶段开放。");
+
     }
 }

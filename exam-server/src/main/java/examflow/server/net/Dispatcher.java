@@ -1,6 +1,8 @@
 package examflow.server.net;
 
 import examflow.common.Message;
+import examflow.common.Taking.*;
+import examflow.server.service.AttemptService;
 import examflow.common.ExamData.*;
 import examflow.server.service.BankService;
 import examflow.server.service.ExamService;
@@ -16,6 +18,8 @@ final class Dispatcher {
     static final class Session {
         final ObjectChannel channel;
         Profile profile;
+        String device;
+        long exam;
         ExamService.Candidate candidate;
         ExamService.Confirmation confirmation;
 
@@ -30,7 +34,10 @@ final class Dispatcher {
     private final BankService bank;
     private final ExamService exams;
 
-    Dispatcher(AccountService accounts, BankService bank, ExamService exams) {
+    private final AttemptService attempts;
+
+    Dispatcher(AccountService accounts, BankService bank, ExamService exams, AttemptService attempts) {
+        this.attempts = attempts;
         this.bank = bank;
         this.exams = exams;
         this.accounts = accounts;
@@ -45,6 +52,7 @@ final class Dispatcher {
             // 被替换的旧连接迟到的清理动作不能删除新会话。
             online.remove(session.profile.id(), session);
             session.profile = null;
+            session.exam = 0;
             session.candidate = null;
             session.confirmation = null;
         }
@@ -73,7 +81,10 @@ final class Dispatcher {
                 case LOGIN -> {
                     if (session.profile != null) yield request.error("请先退出登录。");
                     if (!(request.data() instanceof Login input)) yield request.error("请提交登录资料。");
-                    session.profile = accounts.login(input);
+                    Profile profile = accounts.login(input);
+                    if (profile.role() == Role.STUDENT) attempts.checkDevice(profile.id(), input.device());
+                    session.device = input.device();
+                    session.profile = profile;
                     Session previous = online.put(session.profile.id(), session);
                     if (previous != null) notifyReplaced(previous);
                     yield request.ok("登录成功。", session.profile);
@@ -109,12 +120,22 @@ final class Dispatcher {
         if (user == null) return request.error("请先登录。");
         long actor = user.id();
         if (request.type() == Type.EXAMS) return request.ok("我的考试", exams.list(user));
-        if (request.type() == Type.WAIT_ROOM || request.type() == Type.ENTER) {
-            if (user.role() != Role.STUDENT) return request.error("仅学生可以进入候考室。");
-            return request.ok("身份已核验", exams.room(actor, data(request, Id.class).id(), request.type() == Type.ENTER));
+        if (user.role() == Role.STUDENT) {
+            return switch (request.type()) {
+                case WAIT_ROOM -> request.ok("身份已核验", exams.room(actor, data(request, Id.class).id(), false));
+                case ENTER -> {
+                    long exam = data(request, Id.class).id();
+                    var sheet = attempts.enter(actor, exam, session.device);
+                    session.exam = exam;
+                    yield request.ok("已入场", sheet);
+                }
+                case SHEET_PAGE -> request.ok("答卷", attempts.more(actor, session.exam, session.device, data(request, Page.class)));
+                case SAVE_ANSWER -> request.ok("已确认", attempts.save(actor, session.exam, session.device, data(request, Answer.class)));
+                default -> request.error("仅教师可执行该操作。");
+            };
         }
-        if (user.role() != Role.TEACHER) return request.error("仅教师可执行该操作。");
         return switch (request.type()) {
+            case MONITOR -> request.ok("监考", attempts.monitor(actor, data(request, Monitor.class), online::containsKey));
             case COURSES -> {
                 var names = bank.courses();
                 if (names.size() > 256) yield request.error("课程过多，无法一次显示。");

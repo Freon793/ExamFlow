@@ -2,7 +2,7 @@
 
 Java 高级编程课程设计第 54 题，在线考试与题库系统（C/S 版）。
 
-已完成账号通信与建考两个阶段。管理员在本机建班、建课并录入师生。教师维护题库、随机组卷、核对名单并发布考试。学生凭一次性激活码注册后，可查看本人考试并进入候考室。
+已完成账号通信、建考和答题三个阶段。师生客户端与服务端管理入口均为 Java SE 控制台，数据库读写使用原生 JDBC。管理员在本机建班、建课并录入师生。教师维护题库、随机组卷、核对名单并发布考试。学生凭一次性激活码注册后，可查看本人考试并进入候考室。
 
 ## 构建
 
@@ -25,7 +25,7 @@ SOURCE exam-server/src/main/resources/schema.sql
 SHOW TABLES;
 ```
 
-第一阶段已有数据库也可执行上述脚本，原账号和班级数据会保留。执行后应有 9 张表，包括新增的 `course`、`knowledge`、`question`、`exam`、`paper`、`paper_item` 和 `exam_member`。为应用准备专用数据库账号，授予该库的 SELECT、INSERT、UPDATE 权限。复制配置后填写数据库地址、用户名和密码。配置按 UTF-8 读取，Properties 文件中的反斜线需要转义。
+第一阶段已有数据库也可执行上述脚本，原账号和班级数据会保留。执行后应有 11 张表，包括新增的 `course`、`knowledge`、`question`、`exam`、`paper`、`paper_item`、`exam_member`、`attempt` 和 `attempt_item`。为应用准备专用数据库账号，授予该库的 SELECT、INSERT、UPDATE 权限。复制配置后填写数据库地址、用户名和密码。配置按 UTF-8 读取，Properties 文件中的反斜线需要转义。
 
 ```powershell
 Copy-Item config/server.example.properties config/server.local.properties
@@ -41,7 +41,9 @@ Copy-Item config/server.example.properties config/server.local.properties
 4. 教师选 2 组卷。填写课程，题源默认混合，章节和知识点留空表示不限。其余项直接回车可生成 2、4、4 分的三题小卷。核对题干、标准答案与分值，选 1 保存草稿。此时学生看不到该场考试。
 5. 教师选 3，再选 1，输入草稿编号。默认 10 分钟后开考，可提前 15 分钟候考。选取班级，按需增减学号，核对去重后的名单和待激活人数，选 1 确认发布。开考前可填写原因取消考试。
 6. 学生选 1 查看本人考试，输入编号进入候考室，选 1 刷新剩余时间或选 2 请求入场。开考前服务端拒绝取题，未在名单中的学生不能候考。时间按服务端时钟判断，数据库按 UTC 保存，控制台按本地时区显示。
-7. 客户端选 0 退出登录，再选 0 并确认退出程序。服务端选 0 后选 1 安全关闭。
+7. 学生选择 3 可等待自动开考。已开考时直接选 2。单选输入一个字母，多选连续输入不同的字母，判断输入 1 或 0。P、N 翻页，G 跳转，M 标记，R 清空，T 查看答题卡，Q 暂离。暂离不停止计时，最后一题答完不自动交卷。
+8. 教师主页选择 5，输入本人已发布的考试编号。选择 1 手动刷新，或选择 2 每两秒刷新一次，连续五次。监考只展示人数、在线状态和最近确认的进度。
+9. 客户端选 0 退出登录，再选 0 并确认退出程序。服务端选 0 后选 1 安全关闭。
 
 ```powershell
 java -jar exam-server/target/exam-server.jar
@@ -68,13 +70,13 @@ java -jar exam-client/target/exam-client.jar
 - [题库服务](exam-server/src/main/java/examflow/server/service/BankService.java)按会话识别作者，只有贡献教师可修改、启停或逻辑删除试题。更新时校验版本，修改过的旧页面不能覆盖新内容。
 - [随机组卷](exam-server/src/main/java/examflow/server/service/RandomPaperGenerator.java)先按课程、题源和可选章节筛题，再按题型检查容量。必考点按名称匹配主知识点，重名时可限定章节。若两个知识点争用同一题位，尝试把已分配的知识点调到其他可用题位。其余位置从打乱后的题池无放回抽取。
 - [建考服务](exam-server/src/main/java/examflow/server/service/ExamService.java)把预览保留在教师会话中。确认后按来源题版本复制为草稿。发布时锁定场次，重新校验题目、时间和名单，再用一个事务写入名单快照、冻结试卷并更新状态。预览和确认之间不持有数据库连接。
-- [候考消息](exam-common/src/main/java/examflow/common/ExamData.java)只包含场次和本人身份。候考室从提前候考时刻开放，首次入场截止时刻起拒绝新入场。候考信息按需刷新，尚未生成个人答卷。
+- [候考消息](exam-common/src/main/java/examflow/common/ExamData.java)只包含场次和本人身份。候考室从提前候考时刻开放，首次入场截止时刻起拒绝新入场。仅候考时不生成答卷，首次正式入场才创建。
 
 题库检索与试卷预览按每页 10 题显示，名单按每页 100 人显示，场次列表显示最近创建的 100 场。组卷每种题型最多 200 题，考试时长上限 1440 分钟。这些是当前实现的输入或显示限制。
 
 ## 测试与阶段记录
 
-普通构建运行 12 项测试，跳过 8 项需 MySQL 的集成测试。完整验证时另建空库 `examflow_test`，测试账号应能在该库建表、建立外键及增删改查。将配置复制到 `config/test.local.properties`，把 JDBC URL 的库名改为 `examflow_test` 并填好测试账号。测试会检查当前库名、执行建表脚本、生成临时档案并清理本次数据。
+普通构建运行 14 项测试，跳过 9 项需 MySQL 的集成测试。完整验证时另建空库 `examflow_test`，测试账号应能在该库建表、建立外键及增删改查。将配置复制到 `config/test.local.properties`，把 JDBC URL 的库名改为 `examflow_test` 并填好测试账号。测试会检查当前库名、执行建表脚本、生成临时档案并清理本次数据。
 
 ```powershell
 $config = (Resolve-Path config/test.local.properties).Path
@@ -94,4 +96,13 @@ $config = (Resolve-Path config/test.local.properties).Path
 | 草稿与发布 | 保存到最后一道时发现来源题变更，整份草稿回滚。名单状态变更需重新确认。并发发布仅成功一次，后续修改原题和班级不影响已发布内容。 |
 | T05、T06 的前置条件 | 两个客户端 JAR 联调验证了草稿隔离、名单去重、发布、候考、提前取题拒绝及重启后查询。个人乱序、自动开考、续考及最早交卷限制仍待后续阶段。 |
 
-**阶段边界**　当前演示止于候考。到达开考时间后仍不下发试题。第三阶段实现个人答卷、计时、同步与恢复，第四阶段处理收卷、判分和成绩发布。
+## 第三阶段实现与验证
+
+- [数据库连接](exam-server/src/main/java/examflow/server/dao/Database.java)由 DriverManager 创建。[JDBC 语句](exam-server/src/main/java/examflow/server/dao/Jdbc.java)统一绑定参数并关闭结果集和语句。[事务](exam-server/src/main/java/examflow/server/service/Transactions.java)显式关闭自动提交，成功提交，异常回滚。运行时仅额外使用 MySQL JDBC 驱动。
+- [答卷服务](exam-server/src/main/java/examflow/server/service/AttemptService.java)先锁定名单行，首次入场按题型随机排列题目并保存选项映射，判断题及禁止乱序的选项保留原序。续考沿用原排列和截止时间，每次恢复递增会话版本。服务端拒绝过期会话、越权访问和到点后的写入。
+- [本地暂存](exam-client/src/main/java/examflow/client/dao/AnswerStore.java)按用户、场次和答卷隔离文件。写入临时文件后再替换，保存显示答案和版本。客户端默认在工作目录下创建 `.examflow`。同一设备续考要保留该目录，模拟不同设备时可在 java 命令的 -jar 前分别指定 `-Dexamflow.home=.examflow/pc1` 和 `-Dexamflow.home=.examflow/pc2`。
+- [答题控制台](exam-client/src/main/java/examflow/client/view/AnswerView.java)在每次编辑后尝试增量上传，连接可用时每两秒重试。断线后仍可在截止前作答。网络恢复后按 Q 暂离、选 1 重新连接，再登录原账号进入同一场考试，自动补传版本更新的答案。当前题号和标记只保存在内存中。
+
+完整构建 23 项通过，含 9 项真实 MySQL 集成测试。两名学生并发在线时验证了独立答卷、换机拒绝、一人离线时另一人继续保存、超过首次入场时限后原机恢复、同版冲突、旧确认迟到及清空答案。另用教师和学生两个客户端 JAR 实测服务端停止后离线作答，重启后重新登录并补传，监考进度从 1/3 变为 2/3，清空一道后回到 1/3。联调通过调整独立演示库内新建测试场次的开考时间缩短等待。
+
+**阶段边界**　截止时停止作答，尚未实现手动交卷、到点自动收卷、判分和成绩发布。设备标识保存在本机文件中，适用于课程演示，不能证明硬件身份。当前仍为本机联调结果。
