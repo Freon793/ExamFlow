@@ -23,6 +23,8 @@ public final class Database implements AutoCloseable {
         config.setMapUnderscoreToCamelCase(true);
         config.setArgNameBasedConstructorAutoMapping(true);
         config.addMapper(AccountMapper.class);
+        config.addMapper(BankMapper.class);
+        config.addMapper(ExamMapper.class);
         factory = new SqlSessionFactoryBuilder().build(config);
     }
 

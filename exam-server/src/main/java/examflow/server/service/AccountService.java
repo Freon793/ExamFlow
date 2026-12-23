@@ -11,10 +11,10 @@ import java.util.List;
 import java.util.function.Function;
 
 public final class AccountService {
-    private final SqlSessionFactory sessions;
+    private final Transactions transactions;
 
     public AccountService(SqlSessionFactory sessions) {
-        this.sessions = sessions;
+        this.transactions = new Transactions(sessions);
     }
 
     public void addClass(String name) {
@@ -85,15 +85,8 @@ public final class AccountService {
     }
 
     private <T> T transaction(Function<AccountMapper, T> work) {
-        try (var session = sessions.openSession(false)) {
-            try {
-                T result = work.apply(session.getMapper(AccountMapper.class));
-                session.commit();
-                return result;
-            } catch (RuntimeException e) {
-                session.rollback();
-                throw e;
-            }
+        try {
+            return transactions.run(session -> work.apply(session.getMapper(AccountMapper.class)));
         } catch (PersistenceException e) {
             if (e.getCause() instanceof SQLException sql && sql.getErrorCode() == 1062) {
                 throw new BusinessException("账号或班级名称已存在。");

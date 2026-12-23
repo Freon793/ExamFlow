@@ -2,7 +2,9 @@ package examflow.server.net;
 
 import examflow.common.Message;
 import examflow.common.ObjectChannel;
-import examflow.server.service.AccountService;
+import examflow.server.service.*;
+import org.apache.ibatis.session.SqlSessionFactory;
+import java.time.Clock;
 
 import java.io.IOException;
 import java.net.*;
@@ -18,8 +20,10 @@ public final class ExamServer implements AutoCloseable {
     private final ExecutorService workers = Executors.newFixedThreadPool(4);
     private final Thread acceptor;
 
-    public ExamServer(String host, int port, AccountService accounts) throws IOException {
-        dispatcher = new Dispatcher(accounts);
+    public ExamServer(String host, int port, SqlSessionFactory factory) throws IOException {
+        var tx = new Transactions(factory);
+        dispatcher = new Dispatcher(new AccountService(factory), new BankService(tx),
+                new ExamService(tx, new RandomPaperGenerator(), Clock.systemUTC()));
         listener = new ServerSocket(port, 32, InetAddress.getByName(host));
         acceptor = new Thread(this::accept, "exam-accept");
         acceptor.start();

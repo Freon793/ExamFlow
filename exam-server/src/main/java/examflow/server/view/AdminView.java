@@ -3,6 +3,7 @@ package examflow.server.view;
 import examflow.common.ConsoleInput;
 import examflow.server.net.ExamServer;
 import examflow.server.service.AccountService;
+import examflow.server.service.BankService;
 import examflow.server.service.BusinessException;
 import org.apache.ibatis.exceptions.PersistenceException;
 
@@ -12,15 +13,17 @@ public final class AdminView {
     private final ConsoleInput input = new ConsoleInput();
     private final ExamServer server;
     private final AccountService accounts;
+    private final BankService bank;
 
-    public AdminView(ExamServer server, AccountService accounts) {
+    public AdminView(ExamServer server, AccountService accounts, BankService bank) {
+        this.bank = bank;
         this.server = server;
         this.accounts = accounts;
     }
 
     public void run() throws IOException {
         while (true) {
-            System.out.println("\nExamFlow | 本机管理   [1] 运行状态  [2] 创建教师  [3] 学生建档  [4] 班级管理  [0] 安全关闭");
+            System.out.println("\nExamFlow | 本机管理   [1] 运行状态  [2] 创建教师  [3] 学生建档  [4] 班级管理  [5] 课程管理  [0] 安全关闭");
             try {
                 switch (input.read("请选择")) {
                     case "1" -> System.out.printf("端口 %d  当前连接 %d  已登录 %d  班级 %d  数据库正常%n",
@@ -36,6 +39,14 @@ public final class AdminView {
                         if (!name.isEmpty()) {
                             accounts.addClass(name);
                             System.out.println("已创建班级。");
+                        }
+                    }
+                    case "5" -> {
+                        System.out.println("已有课程 " + bank.courses());
+                        String name = input.read("新课程名称（回车返回）");
+                        if (!name.isEmpty()) {
+                            bank.addCourse(name);
+                            System.out.println("已创建课程。");
                         }
                     }
                     case "0" -> {

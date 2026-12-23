@@ -56,7 +56,7 @@ class AccountIntegrationTest {
         accounts.addClass(group);
         accounts.createTeacher(teacher, "教师甲", password);
         code = accounts.enroll(student, "学生甲", group);
-        server = new ExamServer("127.0.0.1", 0, accounts);
+        server = new ExamServer("127.0.0.1", 0, db.sessions());
     }
 
     @AfterEach void tearDown() throws Exception {
@@ -113,7 +113,7 @@ class AccountIntegrationTest {
                 assertNotEquals(password, row.passwordHash());
             }
             server.close();
-            server = new ExamServer("127.0.0.1", 0, new AccountService(db.sessions()));
+            server = new ExamServer("127.0.0.1", 0, db.sessions());
             try (var c = connect()) {
                 assertFalse(call(c, 1, Type.LOGIN, new Login(student, won ? anotherPassword : password)).success());
                 var login = call(c, 2, Type.LOGIN, new Login(student, won ? password : anotherPassword));

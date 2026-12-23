@@ -13,7 +13,14 @@ public final class ObjectChannel implements Closeable {
     private static final Set<Class<?>> ALLOWED = Set.of(
             Message.class, Message.Type.class, Message.Role.class, Enum.class,
             Message.Login.class, Message.Activation.class, Message.Profile.class,
-            Message.Classes.class, String.class, String[].class);
+            Message.Classes.class, String.class, String[].class,
+            ExamData.Question.class, ExamData.Search.class, ExamData.Questions.class,
+            ExamData.Change.class, ExamData.Id.class, ExamData.Text.class,
+            ExamData.Rules.class, ExamData.Preview.class, ExamData.Plan.class,
+            ExamData.Roster.class, ExamData.Cancel.class, ExamData.Exams.class,
+            ExamData.Room.class, ExamData.Kind.class, ExamData.Source.class,
+            ExamData.Quota.class, ExamData.Question[].class, ExamData.ExamInfo.class,
+            ExamData.ExamInfo[].class);
 
     private final Socket socket;
     private final DataOutputStream output;

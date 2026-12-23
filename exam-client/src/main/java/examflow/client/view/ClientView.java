@@ -54,20 +54,22 @@ public final class ClientView {
     private void home(ExamClient client, Profile profile) throws IOException {
         boolean teacher = profile.role() == Role.TEACHER;
         showProfile(profile);
+        var exam = new ExamView(input, client);
         while (client.connected()) {
-            String choice = input.read(teacher ? "[1] 本人信息 [2] 查看班级 [0] 退出登录" : "[1] 本人信息 [0] 退出登录");
+            String choice = input.read(teacher
+                    ? "[1] 题库 [2] 组卷与预览 [3] 场次与发布 [4] 查看班级 [9] 本人信息 [0] 退出登录"
+                    : "[1] 我的考试 [9] 本人信息 [0] 退出登录");
             if (!client.connected()) return;
             if ("0".equals(choice)) {
                 System.out.println(client.request(Type.LOGOUT, null).message());
                 return;
             }
-            if ("1".equals(choice) || teacher && "2".equals(choice)) {
-                Message reply = client.request("1".equals(choice) ? Type.PROFILE : Type.CLASS_LIST, null);
+            if ("9".equals(choice)) {
+                Message reply = client.request(Type.PROFILE, null);
                 if (reply.data() instanceof Profile user) showProfile(user);
-                else if (reply.data() instanceof Classes list) System.out.println("班级 " + String.join("、", list.names()));
                 else System.out.println(reply.message());
             } else {
-                System.out.println("请输入菜单中的编号。");
+                exam.action(teacher, choice);
             }
         }
     }

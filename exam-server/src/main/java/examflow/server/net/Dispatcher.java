@@ -1,6 +1,9 @@
 package examflow.server.net;
 
 import examflow.common.Message;
+import examflow.common.ExamData.*;
+import examflow.server.service.BankService;
+import examflow.server.service.ExamService;
 import examflow.common.Message.*;
 import examflow.common.ObjectChannel;
 import examflow.server.service.AccountService;
@@ -13,6 +16,8 @@ final class Dispatcher {
     static final class Session {
         final ObjectChannel channel;
         Profile profile;
+        ExamService.Candidate candidate;
+        ExamService.Confirmation confirmation;
 
         Session(ObjectChannel channel) {
             this.channel = channel;
@@ -22,7 +27,12 @@ final class Dispatcher {
     private final AccountService accounts;
     private final ConcurrentHashMap<Long, Session> online = new ConcurrentHashMap<>();
 
-    Dispatcher(AccountService accounts) {
+    private final BankService bank;
+    private final ExamService exams;
+
+    Dispatcher(AccountService accounts, BankService bank, ExamService exams) {
+        this.bank = bank;
+        this.exams = exams;
         this.accounts = accounts;
     }
 
@@ -35,13 +45,18 @@ final class Dispatcher {
             // 被替换的旧连接迟到的清理动作不能删除新会话。
             online.remove(session.profile.id(), session);
             session.profile = null;
+            session.candidate = null;
+            session.confirmation = null;
         }
     }
 
     Message handle(Session session, Message request) {
         try {
             if (request.requestId() <= 0 || request.success()) return request.error("无效的请求。");
-            if (request.type() != Type.ACTIVATE && request.type() != Type.LOGIN && request.data() != null) {
+            if (request.data() != null && switch (request.type()) {
+                case HEARTBEAT, LOGOUT, PROFILE, CLASS_LIST, COURSES, EXAMS -> true;
+                default -> false;
+            }) {
                 return request.error("请求数据与操作不匹配。");
             }
             if (session.profile != null && online.get(session.profile.id()) != session) {
@@ -78,7 +93,8 @@ final class Dispatcher {
                     if (classes.size() > 256) yield request.error("班级过多，无法一次展示全部班级。");
                     yield request.ok("可选班级", new Classes(classes.toArray(String[]::new)));
                 }
-                default -> request.error("不支持的请求类型。");
+                case REPLACED, RESPONSE -> request.error("不支持的请求类型。");
+                default -> business(session, request);
             };
         } catch (BusinessException e) {
             return request.error(e.getMessage());
@@ -86,6 +102,73 @@ final class Dispatcher {
             System.err.printf("请求 %d 处理失败 (%s)%n", request.requestId(), e.getClass().getSimpleName());
             return request.error("服务暂时不可用，请稍后重试。");
         }
+    }
+
+    private Message business(Session session, Message request) {
+        Profile user = session.profile;
+        if (user == null) return request.error("请先登录。");
+        long actor = user.id();
+        if (request.type() == Type.EXAMS) return request.ok("我的考试", exams.list(user));
+        if (request.type() == Type.WAIT_ROOM || request.type() == Type.ENTER) {
+            if (user.role() != Role.STUDENT) return request.error("仅学生可以进入候考室。");
+            return request.ok("身份已核验", exams.room(actor, data(request, Id.class).id(), request.type() == Type.ENTER));
+        }
+        if (user.role() != Role.TEACHER) return request.error("仅教师可执行该操作。");
+        return switch (request.type()) {
+            case COURSES -> {
+                var names = bank.courses();
+                if (names.size() > 256) yield request.error("课程过多，无法一次显示。");
+                yield request.ok("课程", new Classes(names.toArray(String[]::new)));
+            }
+            case SEARCH -> request.ok("查询成功", bank.search(actor, data(request, Search.class)));
+            case QUESTION -> request.ok("题目详情", bank.get(actor, data(request, Id.class).id()));
+            case CREATE_QUESTION, EDIT_QUESTION -> {
+                long id = bank.save(actor, data(request, Question.class), request.type() == Type.CREATE_QUESTION);
+                yield request.ok("试题已保存，编号 " + id, new Id(id));
+            }
+            case DELETE_QUESTION, SET_ENABLED -> {
+                bank.change(actor, data(request, Change.class), request.type() == Type.DELETE_QUESTION);
+                yield request.ok("试题状态已更新。", null);
+            }
+            case GENERATE -> {
+                session.candidate = null;
+                session.candidate = exams.generate(actor, data(request, Rules.class));
+                yield request.ok("已生成候选卷", session.candidate.page(0));
+            }
+            case PREVIEW_PAGE -> {
+                if (session.candidate == null) yield request.error("请先组卷。");
+                yield request.ok("试卷预览", session.candidate.page(data(request, Id.class).id()));
+            }
+            case SAVE_DRAFT -> {
+                long id = exams.save(actor, session.candidate, data(request, Text.class).value());
+                session.candidate = null;
+                yield request.ok("草稿已保存，场次编号 " + id, new Id(id));
+            }
+            case CHECK_ROSTER -> {
+                session.confirmation = null;
+                session.confirmation = exams.check(actor, data(request, Plan.class));
+                yield request.ok("请核对名单", session.confirmation.preview(0));
+            }
+            case ROSTER_PAGE -> {
+                if (session.confirmation == null) yield request.error("请先生成考试名单。");
+                yield request.ok("考试名单", session.confirmation.preview(data(request, Id.class).id()));
+            }
+            case PUBLISH -> {
+                exams.publish(actor, session.confirmation, data(request, Id.class).id());
+                session.confirmation = null;
+                yield request.ok("发布成功，试卷和名单已冻结。", null);
+            }
+            case CANCEL -> {
+                exams.cancel(actor, data(request, Cancel.class));
+                yield request.ok("考试已取消。", null);
+            }
+            default -> request.error("不支持的请求类型。");
+        };
+    }
+
+    private static <T extends Payload> T data(Message request, Class<T> type) {
+        if (!type.isInstance(request.data())) throw new BusinessException("请求数据与操作不匹配。");
+        return type.cast(request.data());
     }
 
     private void notifyReplaced(Session previous) {

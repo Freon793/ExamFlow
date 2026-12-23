@@ -5,10 +5,16 @@ import java.io.Serializable;
 /** 线上协议。请求编号在一条连接内唯一，0 留给服务端通知。 */
 public record Message(long requestId, Type type, boolean success, String message,
                       Payload data, long timestamp) implements Serializable {
-    public enum Type { HEARTBEAT, ACTIVATE, LOGIN, LOGOUT, PROFILE, CLASS_LIST, RESPONSE, REPLACED }
+    public enum Type {
+        HEARTBEAT, ACTIVATE, LOGIN, LOGOUT, PROFILE, CLASS_LIST, RESPONSE, REPLACED,
+        COURSES, SEARCH, QUESTION, CREATE_QUESTION, EDIT_QUESTION, SET_ENABLED, DELETE_QUESTION,
+        GENERATE, PREVIEW_PAGE, SAVE_DRAFT, CHECK_ROSTER, ROSTER_PAGE, PUBLISH, CANCEL, EXAMS, WAIT_ROOM, ENTER
+    }
     public enum Role { TEACHER, STUDENT }
 
-    public sealed interface Payload extends Serializable permits Login, Activation, Profile, Classes {}
+    public sealed interface Payload extends Serializable permits Login, Activation, Profile, Classes,
+            ExamData.Question, ExamData.Search, ExamData.Questions, ExamData.Change, ExamData.Id, ExamData.Text,
+            ExamData.Rules, ExamData.Preview, ExamData.Plan, ExamData.Roster, ExamData.Cancel, ExamData.Exams, ExamData.Room {}
 
     public record Login(String loginName, String password) implements Payload {
         @Override public String toString() { return "Login[已隐藏]"; }

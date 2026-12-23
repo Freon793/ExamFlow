@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="examflow.server.dao.ExamMapper">
+    <insert id="insertExam">
+        INSERT INTO exam(teacher_id,course_id,title) VALUES(#{teacher},#{courseId},#{title})
+    </insert>
+    <insert id="insertPaper">
+        INSERT INTO paper(exam_id,total,rule_summary) VALUES(#{examId},#{total},#{summary})
+    </insert>
+    <!-- 草稿内容从数据库复制，不能让客户端指定标准答案。 -->
+    <insert id="copyItem">
+        INSERT INTO paper_item(paper_id,question_id,revision,seq,points,kind,stem,opt_a,opt_b,opt_c,opt_d,
+                               answer_key,explanation,main_kid,level,shuffle_ok)
+        SELECT #{paperId},id,revision,#{seq},#{points},kind,stem,opt_a,opt_b,opt_c,opt_d,
+               answer_key,explanation,main_kid,level,shuffle_ok
+        FROM question WHERE id=#{q.id} AND revision=#{q.revision} AND enabled AND NOT deleted
+            AND (owner_id=#{teacher} OR scope='PUBLIC')
+    </insert>
+    <select id="header" resultType="examflow.server.dao.ExamMapper$Header">
+        SELECT e.id,p.id AS paper_id,e.state,e.start_at,p.total FROM exam e JOIN paper p ON p.exam_id=e.id
+        WHERE e.id=#{examId} AND e.teacher_id=#{teacher}
+        <if test="lock">FOR UPDATE</if>
+    </select>
+    <select id="items" resultType="examflow.server.dao.ExamMapper$Item">
+        SELECT i.question_id,i.revision,i.points FROM paper_item i
+        JOIN question q ON i.question_id=q.id
+        WHERE i.paper_id=#{paperId} AND i.revision=q.revision AND q.enabled AND NOT q.deleted
+        ORDER BY i.question_id FOR SHARE
+    </select>
+    <select id="students" resultType="examflow.server.dao.ExamMapper$Student">
+        SELECT a.id,a.login_name,a.name,c.name AS class_name,a.status
+        FROM user_account a JOIN class_group c ON c.id=a.class_id
+        WHERE a.role='STUDENT' AND (FALSE
+        <if test="!classes.isEmpty()">
+            OR c.name IN
+            <foreach collection="classes" item="name" open="(" separator="," close=")">#{name}</foreach>
+        </if>
+        <if test="!logins.isEmpty()">
+            OR a.login_name IN
+            <foreach collection="logins" item="login" open="(" separator="," close=")">#{login}</foreach>
+        </if>
+        ) ORDER BY a.login_name
+        <if test="lock">FOR SHARE</if>
+    </select>
+    <insert id="addMember">
+        INSERT INTO exam_member(exam_id,student_id,name_copy,class_copy)
+        VALUES(#{examId},#{student.id},#{student.name},#{student.className})
+    </insert>
+    <update id="freeze">
+        UPDATE paper SET frozen=TRUE WHERE id=#{paperId} AND frozen=FALSE
+    </update>
+    <update id="publish">
+        UPDATE exam SET state='PUBLISHED',start_at=#{start},duration_min=#{plan.durationMin},
+               wait_min=#{plan.waitMin},late_min=#{plan.lateMin},early_min=#{plan.earlyMin}
+        WHERE id=#{plan.examId} AND state='DRAFT'
+    </update>
+    <update id="cancel">
+        UPDATE exam SET state='CANCELLED',cancel_reason=#{reason} WHERE id=#{examId} AND state='PUBLISHED'
+    </update>
+    <select id="exams" resultType="examflow.common.ExamData$ExamInfo">
+        SELECT e.id,e.title,c.name AS course,e.state,
+               COALESCE(CAST(TIMESTAMPDIFF(MICROSECOND,'1970-01-01',e.start_at) DIV 1000 AS SIGNED),0) AS start_at,
+               COALESCE(e.duration_min,0) AS duration_min,COALESCE(e.wait_min,0) AS wait_min,
+               COALESCE(e.late_min,0) AS late_min,COALESCE(e.early_min,0) AS early_min,p.total,
+               (SELECT COUNT(*) FROM paper_item WHERE paper_id=p.id) AS item_count,
+               (SELECT COUNT(*) FROM exam_member WHERE exam_id=e.id) AS member_count
+        FROM exam e JOIN course c ON e.course_id=c.id JOIN paper p ON p.exam_id=e.id
+        <choose>
+            <when test="teacher">WHERE e.teacher_id=#{user}</when>
+            <otherwise>
+                JOIN exam_member m ON m.exam_id=e.id JOIN user_account a ON a.id=m.student_id
+                WHERE a.id=#{user} AND a.status='ACTIVE' AND e.state='PUBLISHED' AND p.frozen
+            </otherwise>
+        </choose>
+        <if test="id != 0">AND e.id=#{id}</if>
+        ORDER BY e.id DESC LIMIT 100
+    </select>
+    <select id="member" resultType="examflow.server.dao.ExamMapper$Student">
+        SELECT a.id,a.login_name,m.name_copy AS name,m.class_copy AS class_name,a.status
+        FROM exam_member m JOIN user_account a ON a.id=m.student_id
+        WHERE m.exam_id=#{examId} AND m.student_id=#{user} AND a.status='ACTIVE'
+    </select>
+</mapper>
