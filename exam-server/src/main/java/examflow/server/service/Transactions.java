@@ -1,21 +1,28 @@
 package examflow.server.service;
 
-import org.apache.ibatis.session.SqlSession;
-import org.apache.ibatis.session.SqlSessionFactory;
+import examflow.server.dao.Database;
+import examflow.server.dao.DataException;
+import java.sql.*;
 import java.util.function.Function;
 
-/** 一个业务动作对应一个 SqlSession，跨 Mapper 的修改一起提交。 */
-public record Transactions(SqlSessionFactory factory) {
-    public <T> T run(Function<SqlSession, T> work) {
-        try (var session = factory.openSession(false)) {
+public record Transactions(Database database) {
+    public <T> T run(Function<Connection, T> work) {
+        try (Connection connection = database.open()) {
+            connection.setAutoCommit(false);
             try {
-                T result = work.apply(session);
-                session.commit();
+                T result = work.apply(connection);
+                connection.commit();
                 return result;
-            } catch (RuntimeException e) {
-                session.rollback();
+            } catch (RuntimeException | SQLException e) {
+                try {
+                    connection.rollback();
+                } catch (SQLException rollback) {
+                    e.addSuppressed(rollback);
+                }
                 throw e;
             }
+        } catch (SQLException e) {
+            throw new DataException(e);
         }
     }
 }

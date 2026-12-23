@@ -2,9 +2,9 @@ package examflow.server.service;
 
 import examflow.common.Message.*;
 import examflow.server.dao.Account;
-import examflow.server.dao.AccountMapper;
-import org.apache.ibatis.exceptions.PersistenceException;
-import org.apache.ibatis.session.SqlSessionFactory;
+import examflow.server.dao.AccountDao;
+import examflow.server.dao.DataException;
+import examflow.server.dao.Database;
 
 import java.sql.SQLException;
 import java.util.List;
@@ -13,25 +13,25 @@ import java.util.function.Function;
 public final class AccountService {
     private final Transactions transactions;
 
-    public AccountService(SqlSessionFactory sessions) {
+    public AccountService(Database sessions) {
         this.transactions = new Transactions(sessions);
     }
 
     public void addClass(String name) {
         checkName(name);
-        transaction(mapper -> {
-            mapper.addClass(name);
+        transaction(dao -> {
+            dao.addClass(name);
             return null;
         });
     }
 
     public List<String> classes() {
-        return transaction(AccountMapper::listClasses);
+        return transaction(AccountDao::listClasses);
     }
 
     public void checkDatabase() {
         // 即使还没有账号，也要在监听前检查两张表及查询所需的字段。
-        transaction(mapper -> mapper.find(""));
+        transaction(dao -> dao.find(""));
     }
 
     public void createTeacher(String login, String name, String password) {
@@ -39,8 +39,8 @@ public final class AccountService {
         checkName(name);
         checkPassword(password);
         String hash = Secrets.hash(password);
-        transaction(mapper -> {
-            mapper.addTeacher(login, name, hash);
+        transaction(dao -> {
+            dao.addTeacher(login, name, hash);
             return null;
         });
     }
@@ -51,8 +51,8 @@ public final class AccountService {
         checkName(className);
         String code = Secrets.newCode();
         String hash = Secrets.hash(code);
-        return transaction(mapper -> {
-            if (mapper.addStudent(login, name, className, hash) != 1) {
+        return transaction(dao -> {
+            if (dao.addStudent(login, name, className, hash) != 1) {
                 throw new BusinessException("未找到班级，请先建班。");
             }
             return code;
@@ -63,20 +63,20 @@ public final class AccountService {
         checkLogin(input.loginName());
         checkName(input.name());
         checkPassword(input.password());
-        Account account = transaction(mapper -> mapper.find(input.loginName()));
+        Account account = transaction(dao -> dao.find(input.loginName()));
         if (account == null || account.role() != Role.STUDENT || !"PENDING".equals(account.status())
                 || !account.name().equals(input.name()) || !Secrets.matches(input.code(), account.activationHash())) {
             throw new BusinessException("档案或激活码不匹配，或账号已激活。");
         }
         // 摘要运算期间不占用数据库连接。最终以条件更新影响的行数为准。
         String hash = Secrets.hash(input.password());
-        int rows = transaction(mapper -> mapper.activate(account.id(), account.activationHash(), hash));
+        int rows = transaction(dao -> dao.activate(account.id(), account.activationHash(), hash));
         if (rows != 1) throw new BusinessException("激活码已失效或账号状态发生变化。");
     }
 
     public Profile login(Login input) {
         checkLogin(input.loginName());
-        Account account = transaction(mapper -> mapper.find(input.loginName()));
+        Account account = transaction(dao -> dao.find(input.loginName()));
         if (account == null || !"ACTIVE".equals(account.status())
                 || !Secrets.matches(input.password(), account.passwordHash())) {
             throw new BusinessException("账号或密码错误，或账号不可用。");
@@ -84,10 +84,10 @@ public final class AccountService {
         return account.profile();
     }
 
-    private <T> T transaction(Function<AccountMapper, T> work) {
+    private <T> T transaction(Function<AccountDao, T> work) {
         try {
-            return transactions.run(session -> work.apply(session.getMapper(AccountMapper.class)));
-        } catch (PersistenceException e) {
+            return transactions.run(session -> work.apply(new AccountDao(session)));
+        } catch (DataException e) {
             if (e.getCause() instanceof SQLException sql && sql.getErrorCode() == 1062) {
                 throw new BusinessException("账号或班级名称已存在。");
             }

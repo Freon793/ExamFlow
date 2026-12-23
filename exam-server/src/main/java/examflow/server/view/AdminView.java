@@ -5,7 +5,7 @@ import examflow.server.net.ExamServer;
 import examflow.server.service.AccountService;
 import examflow.server.service.BankService;
 import examflow.server.service.BusinessException;
-import org.apache.ibatis.exceptions.PersistenceException;
+import examflow.server.dao.DataException;
 
 import java.io.IOException;
 
@@ -56,7 +56,7 @@ public final class AdminView {
                 }
             } catch (BusinessException e) {
                 System.out.println(e.getMessage());
-            } catch (PersistenceException e) {
+            } catch (DataException e) {
                 System.out.println("数据库操作失败，请检查数据库连接和表结构。");
             }
         }

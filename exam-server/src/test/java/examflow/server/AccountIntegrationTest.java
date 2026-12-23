@@ -3,13 +3,11 @@ package examflow.server;
 import examflow.common.Message;
 import examflow.common.Message.*;
 import examflow.common.ObjectChannel;
-import examflow.server.dao.AccountMapper;
+import examflow.server.dao.AccountDao;
 import examflow.server.dao.Database;
 import examflow.server.net.ExamServer;
 import examflow.server.service.AccountService;
 import examflow.server.service.BusinessException;
-import org.apache.ibatis.io.Resources;
-import org.apache.ibatis.jdbc.ScriptRunner;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 
@@ -43,27 +41,19 @@ class AccountIntegrationTest {
             properties.load(reader);
         }
         db = new Database(properties);
-        try (var session = db.sessions().openSession();
-             var script = Resources.getResourceAsReader("schema.sql")) {
-            var connection = session.getConnection();
-            assertEquals("examflow_test", connection.getCatalog(), "集成测试仅允许使用 examflow_test");
-            var runner = new ScriptRunner(connection);
-            runner.setStopOnError(true);
-            runner.setLogWriter(null);
-            runner.runScript(script);
-        }
-        accounts = new AccountService(db.sessions());
+        TestSchema.initialize(db);
+        accounts = new AccountService(db);
         accounts.addClass(group);
         accounts.createTeacher(teacher, "教师甲", password);
         code = accounts.enroll(student, "学生甲", group);
-        server = new ExamServer("127.0.0.1", 0, db.sessions());
+        server = new ExamServer("127.0.0.1", 0, db);
     }
 
     @AfterEach void tearDown() throws Exception {
         if (server != null) server.close();
         if (db == null) return;
-        try (var database = db; var session = database.sessions().openSession(true)) {
-            var connection = session.getConnection();
+        try (var session = db.open()) {
+            var connection = session;
             if (!"examflow_test".equals(connection.getCatalog())) return;
             try (var users = connection.prepareStatement("DELETE FROM user_account WHERE login_name IN (?, ?)");
                  var groups = connection.prepareStatement("DELETE FROM class_group WHERE name = ?")) {
@@ -106,14 +96,14 @@ class AccountIntegrationTest {
             boolean won = first.get().success();
             assertNotEquals(won, second.get().success());
             assertFalse(call(a, 2, Type.ACTIVATE, new Activation(student, "学生甲", code, password)).success());
-            try (var session = db.sessions().openSession()) {
-                var row = session.getMapper(AccountMapper.class).find(student);
+            try (var session = db.open()) {
+                var row = new AccountDao(session).find(student);
                 assertNull(row.activationHash());
                 assertEquals("ACTIVE", row.status());
                 assertNotEquals(password, row.passwordHash());
             }
             server.close();
-            server = new ExamServer("127.0.0.1", 0, db.sessions());
+            server = new ExamServer("127.0.0.1", 0, db);
             try (var c = connect()) {
                 assertFalse(call(c, 1, Type.LOGIN, new Login(student, won ? anotherPassword : password)).success());
                 var login = call(c, 2, Type.LOGIN, new Login(student, won ? password : anotherPassword));
@@ -155,8 +145,8 @@ class AccountIntegrationTest {
         assertThrows(BusinessException.class, () -> accounts.addClass(group));
         assertThrows(BusinessException.class, () -> accounts.enroll(student, "学生甲", group));
         assertThrows(BusinessException.class, () -> accounts.enroll("x", "学生甲", group + "不存在"));
-        try (var session = db.sessions().openSession()) {
-            var row = session.getMapper(AccountMapper.class).find(student);
+        try (var session = db.open()) {
+            var row = new AccountDao(session).find(student);
             assertNull(row.passwordHash());
             assertNotEquals(code, row.activationHash());
         }
@@ -170,8 +160,8 @@ class AccountIntegrationTest {
             assertFalse(call(s, 7, Type.ACTIVATE, new Activation(student, "学生甲", code, "short")).success());
             assertTrue(call(s, 8, Type.ACTIVATE, new Activation(student, "学生甲", code, password)).success());
             assertTrue(call(s, 9, Type.HEARTBEAT, null).success());
-            try (var session = db.sessions().openSession(true);
-                 var query = session.getConnection().prepareStatement(
+            try (var session = db.open();
+                 var query = session.prepareStatement(
                          "UPDATE user_account SET status='DISABLED' WHERE login_name=?")) {
                 query.setString(1, student);
                 assertEquals(1, query.executeUpdate());

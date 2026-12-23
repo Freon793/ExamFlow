@@ -12,7 +12,7 @@ Java 高级编程课程设计第 54 题，在线考试与题库系统（C/S 版�
 .\mvnw.cmd clean verify
 ```
 
-两个可运行 JAR 均包含 `exam-common`。客户端只需 Java 和客户端配置。MyBatis、MySQL 驱动和账号凭据处理仅在服务端。
+两个可运行 JAR 均包含 `exam-common`。客户端只需 Java 和客户端配置。MySQL 驱动和账号凭据处理仅在服务端。
 
 ## 初始化独立数据库
 
@@ -60,8 +60,8 @@ java -jar exam-client/target/exam-client.jar
 | [公共协议](exam-common/src/main/java/examflow/common) | Message 区分请求、响应和通知。ObjectChannel 在同一 TCP 连接上按长度分帧，每帧使用独立对象流，先限长再过滤类型、深度和数组长度。 |
 | [客户端](exam-client/src/main/java/examflow/client) | ClientView 处理菜单。ExamClient 的接收线程按请求编号唤醒等待者，定时线程每 8 秒发心跳。 |
 | [服务端网络](exam-server/src/main/java/examflow/server/net) | ExamServer 分开处理连接读取和业务任务。Dispatcher 按当前会话鉴权，旧连接清理时同时匹配账号与连接。 |
-| [账号服务](exam-server/src/main/java/examflow/server/service/AccountService.java) | 每个事务独占 SqlSession。验证姓名和激活码后，用条件更新写密码摘要并清空激活凭据，影响一行才算成功。 |
-| [持久化](exam-server/src/main/resources/examflow/server/dao/AccountMapper.xml) | MyBatis 通过 JDBC 执行参数化 SQL，唯一键约束登录号，外键约束班级。密码和激活码均用随机盐与 PBKDF2 生成摘要。 |
+| [账号服务](exam-server/src/main/java/examflow/server/service/AccountService.java) | 每个事务独占 JDBC Connection。验证姓名和激活码后，用条件更新写密码摘要并清空激活凭据，影响一行才算成功。 |
+| [持久化](exam-server/src/main/java/examflow/server/dao/Jdbc.java) | DAO 使用 PreparedStatement 执行参数化 SQL，唯一键约束登录号，外键约束班级。密码和激活码均用随机盐与 PBKDF2 生成摘要。 |
 
 ## 第二阶段实现要点
 

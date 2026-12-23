@@ -7,8 +7,6 @@ import examflow.common.ObjectChannel;
 import examflow.server.dao.Database;
 import examflow.server.net.ExamServer;
 import examflow.server.service.*;
-import org.apache.ibatis.io.Resources;
-import org.apache.ibatis.jdbc.ScriptRunner;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 
@@ -46,30 +44,24 @@ class ExamIntegrationTest {
             config.load(reader);
         }
         db = new Database(config);
-        try (var session = db.sessions().openSession(); var script = Resources.getResourceAsReader("schema.sql")) {
-            var connection = session.getConnection();
-            assertEquals("examflow_test", connection.getCatalog());
-            var runner = new ScriptRunner(connection);
-            runner.setStopOnError(true);
-            runner.setLogWriter(null);
-            runner.runScript(script);
-        }
-        accounts = new AccountService(db.sessions());
-        var tx = new Transactions(db.sessions());
+        TestSchema.initialize(db);
+        accounts = new AccountService(db);
+        var tx = new Transactions(db);
         exams = new ExamService(tx, new RandomPaperGenerator(), Clock.systemUTC());
         bank = new BankService(tx);
         bank.addCourse(course);
         accounts.addClass(group);
         accounts.createTeacher(teacher, "教师甲", password);
         owner = accounts.login(new Login(teacher, password)).id();
-        server = new ExamServer("127.0.0.1", 0, db.sessions());
+        server = new ExamServer("127.0.0.1", 0, db);
     }
 
     @AfterEach void clean() throws Exception {
         if (server != null) server.close();
         if (db == null) return;
-        try (var database = db; var session = database.sessions().openSession()) {
-            var c = session.getConnection();
+        try (var session = db.open()) {
+            var c = session;
+            c.setAutoCommit(false);
             if (!"examflow_test".equals(c.getCatalog()) || bank == null) return;
             // 按本次随机生成的课程和账号清理，保留其他用例及手工数据。
             String courseId = "(SELECT id FROM course WHERE name=?)";
@@ -235,8 +227,8 @@ class ExamIntegrationTest {
         bank.change(owner, new Change(last.id(), last.revision(), false), false);
         var error = assertThrows(BusinessException.class, () -> exams.save(owner, candidate, "部分失败"));
         assertTrue(error.getMessage().contains("题目已变更"));
-        try (var session = db.sessions().openSession();
-             var query = session.getConnection().prepareStatement("SELECT COUNT(*) FROM exam WHERE teacher_id=?")) {
+        try (var session = db.open();
+             var query = session.prepareStatement("SELECT COUNT(*) FROM exam WHERE teacher_id=?")) {
             query.setLong(1, owner);
             try (var rows = query.executeQuery()) {
                 assertTrue(rows.next());
@@ -267,8 +259,8 @@ class ExamIntegrationTest {
         } finally {
             threads.shutdownNow();
         }
-        try (var session = db.sessions().openSession(true)) {
-            var c = session.getConnection();
+        try (var session = db.open()) {
+            var c = session;
             try (var update = c.prepareStatement("UPDATE question SET stem='修改后',revision=revision+1 WHERE owner_id=?");
                  var rename = c.prepareStatement("UPDATE class_group SET name=? WHERE name=?");
                  var frozen = c.prepareStatement("""

@@ -3,7 +3,7 @@ package examflow.server.net;
 import examflow.common.Message;
 import examflow.common.ObjectChannel;
 import examflow.server.service.*;
-import org.apache.ibatis.session.SqlSessionFactory;
+import examflow.server.dao.Database;
 import java.time.Clock;
 
 import java.io.IOException;
@@ -20,7 +20,7 @@ public final class ExamServer implements AutoCloseable {
     private final ExecutorService workers = Executors.newFixedThreadPool(4);
     private final Thread acceptor;
 
-    public ExamServer(String host, int port, SqlSessionFactory factory) throws IOException {
+    public ExamServer(String host, int port, Database factory) throws IOException {
         var tx = new Transactions(factory);
         dispatcher = new Dispatcher(new AccountService(factory), new BankService(tx),
                 new ExamService(tx, new RandomPaperGenerator(), Clock.systemUTC()));

@@ -72,9 +72,9 @@ class RandomPaperGeneratorTest {
     }
 
     @Test void rosterPagesKeepWholeRosterCounts() {
-        var rows = new java.util.ArrayList<examflow.server.dao.ExamMapper.Student>();
+        var rows = new java.util.ArrayList<examflow.server.dao.ExamDao.Student>();
         for (int i = 0; i < 101; i++) {
-            rows.add(new examflow.server.dao.ExamMapper.Student(i, "00" + i, "学生", "班级", i == 100 ? "PENDING" : "ACTIVE"));
+            rows.add(new examflow.server.dao.ExamDao.Student(i, "00" + i, "学生", "班级", i == 100 ? "PENDING" : "ACTIVE"));
         }
         var confirmation = new ExamService.Confirmation(null, rows);
         assertEquals(100, confirmation.preview(0).students().length);

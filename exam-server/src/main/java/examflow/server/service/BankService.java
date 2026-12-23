@@ -1,7 +1,7 @@
 package examflow.server.service;
 
 import examflow.common.ExamData.*;
-import examflow.server.dao.BankMapper;
+import examflow.server.dao.BankDao;
 import java.util.List;
 import java.util.function.Function;
 
@@ -12,56 +12,56 @@ public final class BankService {
         this.tx = tx;
     }
 
-    private <T> T run(Function<BankMapper, T> work) {
-        return tx.run(session -> work.apply(session.getMapper(BankMapper.class)));
+    private <T> T run(Function<BankDao, T> work) {
+        return tx.run(session -> work.apply(new BankDao(session)));
     }
 
     public void addCourse(String name) {
         checkText(name, "课程名", 64);
-        run(mapper -> {
-            if (mapper.courseId(name) != null) throw new BusinessException("课程已存在。");
-            mapper.addCourse(name);
+        run(dao -> {
+            if (dao.courseId(name) != null) throw new BusinessException("课程已存在。");
+            dao.addCourse(name);
             return null;
         });
     }
 
     public List<String> courses() {
-        return run(BankMapper::courses);
+        return run(BankDao::courses);
     }
 
     public Questions search(long teacher, Search filter) {
         if (filter.keyword() == null || filter.keyword().length() > 400 || filter.offset() < 0) {
             throw new BusinessException("关键词或分页位置无效。");
         }
-        List<Question> rows = run(mapper -> mapper.search(teacher, filter));
+        List<Question> rows = run(dao -> dao.search(teacher, filter));
         return new Questions(rows.stream().limit(10).toArray(Question[]::new), rows.size() > 10);
     }
 
     public Question get(long teacher, long id) {
-        Question q = run(mapper -> mapper.find(teacher, id));
+        Question q = run(dao -> dao.find(teacher, id));
         if (q == null) throw new BusinessException("题目不存在或不可见。");
         return q;
     }
 
     public long save(long teacher, Question q, boolean create) {
         validate(q);
-        return run(mapper -> {
-            Long course = mapper.courseId(q.course());
+        return run(dao -> {
+            Long course = dao.courseId(q.course());
             if (course == null) throw new BusinessException("课程不存在，请先在服务端建课。");
-            mapper.ensureTopic(course, q.chapter(), q.topic());
-            long topic = mapper.lastId();
+            dao.ensureTopic(course, q.chapter(), q.topic());
+            long topic = dao.lastId();
             if (create) {
-                mapper.create(teacher, topic, q);
-                return mapper.lastId();
+                dao.create(teacher, topic, q);
+                return dao.lastId();
             }
-            requireUpdated(mapper.edit(teacher, topic, q));
+            requireUpdated(dao.edit(teacher, topic, q));
             return q.id();
         });
     }
 
     public void change(long teacher, Change input, boolean delete) {
         var change = new Change(input.id(), input.revision(), !delete && input.enabled());
-        requireUpdated(run(mapper -> mapper.change(teacher, change, delete)));
+        requireUpdated(run(dao -> dao.change(teacher, change, delete)));
     }
 
     private static void requireUpdated(int rows) {

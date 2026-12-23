@@ -3,12 +3,12 @@ package examflow.server.service;
 import examflow.common.ExamData.*;
 import examflow.common.Message.Profile;
 import examflow.common.Message.Role;
-import examflow.server.dao.AccountMapper;
-import examflow.server.dao.BankMapper;
-import examflow.server.dao.ExamMapper;
-import examflow.server.dao.ExamMapper.Header;
-import examflow.server.dao.ExamMapper.Student;
-import org.apache.ibatis.session.SqlSession;
+import examflow.server.dao.AccountDao;
+import examflow.server.dao.BankDao;
+import examflow.server.dao.ExamDao;
+import examflow.server.dao.ExamDao.Header;
+import examflow.server.dao.ExamDao.Student;
+import java.sql.Connection;
 
 import java.time.*;
 import java.util.*;
@@ -47,7 +47,7 @@ public final class ExamService {
 
     public Candidate generate(long teacher, Rules rules) {
         if (rules.source() == null) throw new BusinessException("请选择题源。");
-        var pool = tx.run(session -> session.getMapper(BankMapper.class).pool(teacher, rules));
+        var pool = tx.run(session -> new BankDao(session).pool(teacher, rules));
         return new Candidate(rules, generator.generate(rules, pool));
     }
 
@@ -55,17 +55,17 @@ public final class ExamService {
         BankService.checkText(title, "考试名称", 80);
         if (candidate == null) throw new BusinessException("请先生成并预览试卷。");
         return tx.run(session -> {
-            var bank = session.getMapper(BankMapper.class);
-            var mapper = session.getMapper(ExamMapper.class);
+            var bank = new BankDao(session);
+            var dao = new ExamDao(session);
             Rules rules = candidate.rules();
-            mapper.insertExam(teacher, bank.courseId(rules.course()), title);
+            dao.insertExam(teacher, bank.courseId(rules.course()), title);
             long examId = bank.lastId();
-            mapper.insertPaper(examId, rules.total(), rules.toString());
+            dao.insertPaper(examId, rules.total(), rules.toString());
             long paperId = bank.lastId();
             int seq = 0;
             for (Question q : candidate.selected()) {
                 int points = rules.quota(q.kind()).points();
-                if (mapper.copyItem(paperId, ++seq, points, teacher, q) != 1) {
+                if (dao.copyItem(paperId, ++seq, points, teacher, q) != 1) {
                     throw new BusinessException("题目已变更，请重新组卷。");
                 }
             }
@@ -75,30 +75,30 @@ public final class ExamService {
 
     public Confirmation check(long teacher, Plan plan) {
         return tx.run(session -> {
-            draft(session.getMapper(ExamMapper.class), teacher, plan.examId(), false);
+            draft(new ExamDao(session), teacher, plan.examId(), false);
             return confirm(session, plan, false);
         });
     }
 
-    private Header draft(ExamMapper mapper, long teacher, long id, boolean lock) {
-        Header header = mapper.header(id, teacher, lock);
+    private Header draft(ExamDao dao, long teacher, long id, boolean lock) {
+        Header header = dao.header(id, teacher, lock);
         if (header == null || !"DRAFT".equals(header.state())) {
             throw new BusinessException("只能发布本人尚未发布的草稿。");
         }
         return header;
     }
 
-    private Confirmation confirm(SqlSession session, Plan plan, boolean lock) {
+    private Confirmation confirm(Connection session, Plan plan, boolean lock) {
         checkTime(plan);
         Set<String> classes = names(plan.classes());
         Set<String> include = names(plan.include());
         Set<String> exclude = names(plan.exclude());
-        if (!session.getMapper(AccountMapper.class).listClasses().containsAll(classes)) {
+        if (!new AccountDao(session).listClasses().containsAll(classes)) {
             throw new BusinessException("班级不存在，请核对班级名称。");
         }
         Set<String> logins = new LinkedHashSet<>(include);
         logins.addAll(exclude);
-        var rows = session.getMapper(ExamMapper.class).students(classes, logins, lock);
+        var rows = new ExamDao(session).students(classes, logins, lock);
         List<Student> members = new ArrayList<>();
         for (Student row : rows) {
             logins.remove(row.loginName());
@@ -127,19 +127,19 @@ public final class ExamService {
             throw new BusinessException("请先核对本场考试名单。");
         }
         tx.run(session -> {
-            var mapper = session.getMapper(ExamMapper.class);
-            Header draft = draft(mapper, teacher, examId, true);
+            var dao = new ExamDao(session);
+            Header draft = draft(dao, teacher, examId, true);
             Plan plan = confirmed.plan();
             if (!confirmed.equals(confirm(session, plan, true))) {
                 throw new BusinessException("名单或账号状态已变化，请重新核对。");
             }
             // 每题分值均为正。锁定版本仍然一致的来源题，少任意一题都会使总分不符。
-            int sum = mapper.items(draft.paperId()).stream().mapToInt(ExamMapper.Item::points).sum();
+            int sum = dao.items(draft.paperId()).stream().mapToInt(ExamDao.Item::points).sum();
             if (sum != draft.total()) throw new BusinessException("来源题已修改、停用或删除，请重新组卷。");
-            for (Student student : confirmed.members()) mapper.addMember(examId, student);
+            for (Student student : confirmed.members()) dao.addMember(examId, student);
             checkTime(plan);
             LocalDateTime start = LocalDateTime.ofInstant(Instant.ofEpochMilli(plan.startAt()), ZoneOffset.UTC);
-            if (mapper.freeze(draft.paperId()) != 1 || mapper.publish(plan, start) != 1) {
+            if (dao.freeze(draft.paperId()) != 1 || dao.publish(plan, start) != 1) {
                 throw new BusinessException("发布失败，草稿状态已改变。");
             }
             return null;
@@ -149,11 +149,11 @@ public final class ExamService {
     public void cancel(long teacher, Cancel request) {
         BankService.checkText(request.reason(), "取消原因", 200);
         tx.run(session -> {
-            var mapper = session.getMapper(ExamMapper.class);
-            Header row = mapper.header(request.examId(), teacher, true);
+            var dao = new ExamDao(session);
+            Header row = dao.header(request.examId(), teacher, true);
             if (row == null || !"PUBLISHED".equals(row.state())
                     || !row.startAt().toInstant(ZoneOffset.UTC).isAfter(clock.instant())
-                    || mapper.cancel(row.id(), request.reason()) != 1) {
+                    || dao.cancel(row.id(), request.reason()) != 1) {
                 throw new BusinessException("只能在开考前取消本人已发布的考试。");
             }
             return null;
@@ -161,15 +161,15 @@ public final class ExamService {
     }
 
     public Exams list(Profile user) {
-        return tx.run(session -> new Exams(session.getMapper(ExamMapper.class)
+        return tx.run(session -> new Exams(new ExamDao(session)
                 .exams(user.id(), user.role() == Role.TEACHER, 0).toArray(ExamInfo[]::new)));
     }
 
     public Room room(long student, long id, boolean entering) {
         return tx.run(session -> {
-            var mapper = session.getMapper(ExamMapper.class);
-            Student member = mapper.member(id, student);
-            var exams = mapper.exams(student, false, id);
+            var dao = new ExamDao(session);
+            Student member = dao.member(id, student);
+            var exams = dao.exams(student, false, id);
             if (member == null || exams.isEmpty()) throw new BusinessException("不在本场名单内或场次不可用。");
             ExamInfo exam = exams.get(0);
             checkEntry(exam, clock.millis(), entering);
