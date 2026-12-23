@@ -63,11 +63,11 @@ final class AnswerView {
         timer.scheduleWithFixedDelay(() -> sync(sheet.deadline()), 0, 2, TimeUnit.SECONDS);
         try {
             int pos = 0;
-            while (!stopped && remaining() > 0) {
+            while (!stopped && !client.replaced() && remaining() > 0) {
                 Item item = items.get(pos);
                 show(item);
                 String command = input.read("答案或指令").toUpperCase(Locale.ROOT);
-                if (stopped || remaining() == 0) break;
+                if (stopped || client.replaced() || remaining() == 0) break;
                 switch (command) {
                     case "S" -> {
                         if (submit(sheet, user, exam)) return;
@@ -143,7 +143,7 @@ final class AnswerView {
     }
 
     private synchronized void sync(long deadline) {
-        if (stopped) return;
+        if (stopped || client.replaced()) return;
         if (remaining() == 0) {
             stopped = true;
             System.out.println("\n考试截止，已停止作答，请按回车返回。");
@@ -167,7 +167,7 @@ final class AnswerView {
                     if (store.queue().isEmpty()) System.out.println("\n已同步，继续输入答案或指令。");
                 } else {
                     System.out.println("\n" + reply.message());
-                    if (!reply.message().contains("稍后重试")) stopped = true;
+                    if (!reply.retryable()) stopped = true;
                     return;
                 }
             } catch (IOException e) {

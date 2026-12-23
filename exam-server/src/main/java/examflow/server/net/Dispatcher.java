@@ -122,7 +122,7 @@ final class Dispatcher {
             return request.error(e.getMessage());
         } catch (RuntimeException e) {
             System.err.printf("请求 %d 处理失败 (%s)%n", request.requestId(), e.getClass().getSimpleName());
-            return request.error("服务暂时不可用，请稍后重试。");
+            return request.temporaryError();
         }
     }
 
@@ -214,9 +214,10 @@ final class Dispatcher {
                 yield request.ok("考试名单", session.confirmation.preview(data(request, Id.class).id()));
             }
             case PUBLISH -> {
-                exams.publish(actor, session.confirmation, data(request, Id.class).id());
+                long id = data(request, Id.class).id();
+                int version = exams.publish(actor, session.confirmation, id);
                 session.confirmation = null;
-                yield request.ok("发布成功，试卷和名单已冻结。", null);
+                yield request.ok("发布成功，场次 #" + id + "，试卷版本 " + version + "，试卷和名单已冻结。", null);
             }
             case CANCEL -> {
                 exams.cancel(actor, data(request, Cancel.class));

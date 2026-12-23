@@ -31,8 +31,17 @@ public final class AttemptDao extends Jdbc {
                 r.getInt(4), r.getInt(5), r.getInt(6)), exam, user, requireActive);
     }
 
+    // 入场事务已锁定本人名单行。首次查询用普通读，避免对尚不存在的答卷加间隙锁。
+    public Attempt findForEntry(Access access) {
+        return find(access.member(), false);
+    }
+
     public Attempt lock(long member) {
-        return one("SELECT id,device,session_ver,state FROM attempt WHERE member_id=? FOR UPDATE",
+        return find(member, true);
+    }
+
+    private Attempt find(long member, boolean lock) {
+        return one("SELECT id,device,session_ver,state FROM attempt WHERE member_id=?" + (lock ? " FOR UPDATE" : ""),
                 r -> new Attempt(r.getLong(1), r.getString(2), r.getInt(3), r.getString(4)), member);
     }
 
@@ -64,19 +73,23 @@ public final class AttemptDao extends Jdbc {
                 attempt, source, number, order);
     }
 
-    public List<Item> items(long attempt, long item) {
+    public int itemCount(long attempt) {
+        return one("SELECT COUNT(*) FROM attempt_item WHERE attempt_id=?", r -> r.getInt(1), attempt);
+    }
+
+    public List<Item> items(long attempt, long item, int offset) {
         return query("""
             SELECT i.id,i.display_no,q.kind,q.points,q.stem,q.opt_a,q.opt_b,q.opt_c,q.opt_d,
                    i.option_order,i.answer,i.revision
             FROM attempt_item i JOIN paper_item q ON q.id=i.paper_item_id
-            WHERE i.attempt_id=? AND (?=0 OR i.id=?) ORDER BY i.display_no
+            WHERE i.attempt_id=? AND (?=0 OR i.id=?) ORDER BY i.display_no LIMIT 10 OFFSET ?
             """, r -> {
             String order = r.getString("option_order");
             String[] choices = new String[order.length()];
             for (int j = 0; j < choices.length; j++) choices[j] = r.getString(6 + order.charAt(j) - 'A');
             return new Item(r.getLong(1), r.getInt(2), Kind.valueOf(r.getString(3)), r.getInt(4),
                     r.getString(5), choices, r.getString(11), r.getInt(12));
-        }, attempt, item, item);
+        }, attempt, item, item, offset);
     }
 
     public void save(long id, String value, int revision) {

@@ -29,11 +29,6 @@ public final class AccountService {
         return transaction(AccountDao::listClasses);
     }
 
-    public void checkDatabase() {
-        // 即使还没有账号，也要在监听前检查两张表及查询所需的字段。
-        transaction(dao -> dao.find(""));
-    }
-
     public void createTeacher(String login, String name, String password) {
         checkLogin(login);
         checkName(name);

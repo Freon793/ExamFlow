@@ -187,7 +187,10 @@ class ExamIntegrationTest {
             var roster = (Roster) call(t, CHECK_ROSTER, plan).data();
             assertEquals(1, roster.students().length);
             assertFalse(call(s, PUBLISH, id).success());
-            assertTrue(call(t, PUBLISH, id).success());
+            var published = call(t, PUBLISH, id);
+            assertTrue(published.success());
+            assertTrue(published.message().contains("场次 #" + id.id() + "，试卷版本 1"));
+            assertFalse(server.hasActiveExam());
             assertFalse(call(t, PUBLISH, id).success());
             assertFalse(call(o, WAIT_ROOM, id).success());
             assertFalse(call(o, ENTER, id).success());
@@ -249,6 +252,48 @@ class ExamIntegrationTest {
             statement.setInt(1, elapsed);
             statement.setLong(2, id);
             assertEquals(1, statement.executeUpdate());
+        }
+    }
+
+    @Test void simultaneousFirstEntryCreatesSeparatePapers() throws Exception {
+        activate(student);
+        activate(other);
+        var a = new Login(student, password);
+        var b = new Login(other, password);
+        long first = accounts.login(a).id();
+        long second = accounts.login(b).id();
+        var attempts = new AttemptService(new Transactions(db), Clock.systemUTC());
+        var threads = Executors.newFixedThreadPool(2);
+        try {
+            for (int i = 0; i < 5; i++) {
+                long exam = started();
+                var barrier = new CyclicBarrier(2);
+                var left = threads.submit(() -> {
+                    barrier.await();
+                    return attempts.enter(first, exam, a.device());
+                });
+                var right = threads.submit(() -> {
+                    barrier.await();
+                    return attempts.enter(second, exam, b.device());
+                });
+                var firstSheet = left.get();
+                var secondSheet = right.get();
+                assertNotEquals(firstSheet.attempt(), secondSheet.attempt());
+                assertEquals(3, firstSheet.count());
+                assertEquals(3, secondSheet.count());
+                var same = new CyclicBarrier(2);
+                Callable<Sheet> enterAgain = () -> {
+                    same.await();
+                    return attempts.enter(first, exam, a.device());
+                };
+                var one = threads.submit(enterAgain);
+                var two = threads.submit(enterAgain);
+                assertEquals(firstSheet.attempt(), one.get().attempt());
+                assertEquals(firstSheet.attempt(), two.get().attempt());
+                assertEquals(Set.of(2, 3), Set.of(one.get().session(), two.get().session()));
+            }
+        } finally {
+            threads.shutdownNow();
         }
     }
 
@@ -365,7 +410,7 @@ class ExamIntegrationTest {
             call(b, LOGIN, new Login(other, password));
             var auto = (Receipt) call(b, RECEIPT, id).data();
             assertTrue(auto.automatic() && auto.abnormal());
-            Review mine = new Review(exam, student, false, 0);
+            Review mine = new Review(exam, student, Filter.ALL, 0);
             assertNull(call(a, REVIEW, mine).data());
             assertFalse(call(a, RELEASE, id).success());
             assertFalse(call(a, STATS, new Monitor(exam, 0)).success());
@@ -382,9 +427,14 @@ class ExamIntegrationTest {
             assertEquals(3, details.lines().length);
             assertTrue(details.lines()[0].contains("正确答案 " + single));
             assertTrue(details.lines()[0].contains(single + ". 甲"));
-            Details mistakes = (Details) call(a, REVIEW, new Review(exam, student, true, 0)).data();
+            Details mistakes = (Details) call(a, REVIEW, new Review(exam, student, Filter.MISTAKES, 0)).data();
             assertEquals(1, mistakes.lines().length);
-            assertTrue(mistakes.lines()[0].contains("得分 2.00/4"));
+            assertTrue(mistakes.lines()[0].contains("得分 2.00/4（部分得分）"));
+            assertTrue(mistakes.title().contains("多选 2.00/4"));
+            var blanks = (Details) call(b, REVIEW, new Review(exam, other, Filter.BLANK, 0)).data();
+            assertEquals(2, blanks.lines().length);
+            assertTrue(Arrays.stream(blanks.lines()).allMatch(line -> line.contains("作答 未答")));
+            assertTrue(blanks.title().contains("多选 4.00/4"));
             assertEquals(receipt, call(a, RECEIPT, id).data());
         }
     }
@@ -411,9 +461,11 @@ class ExamIntegrationTest {
         server.close();
         moveStart(exam, 121);
         var results = new ResultService(tx, Clock.systemUTC());
+        assertTrue(exams.hasActiveExam());
         assertThrows(BusinessException.class, () -> results.release(owner, exam));
         server = new ExamServer("127.0.0.1", 0, db);
         var stats = results.stats(owner, exam, 0);
+        assertFalse(server.hasActiveExam());
         assertTrue(stats.lines()[0].contains("白卷"));
         assertTrue(stats.title().contains("实考 1  缺考 0"));
         var submissions = new SubmissionService(tx, Clock.systemUTC(), user -> false);
@@ -491,6 +543,8 @@ class ExamIntegrationTest {
     }
 
     @Test void previewPaginatesLongQuestionsAndKeepsTheSameSelection() throws Exception {
+        activate(student);
+        db.checkSchema();
         var option = "选".repeat(149);
         for (int i = 0; i < 12; i++) {
             bank.save(owner, new Question(0, owner, course, "第一章", "集合", SINGLE,
@@ -511,7 +565,24 @@ class ExamIntegrationTest {
                 for (Question q : page.rows()) assertTrue(ids.add(q.id()));
             }
             assertFalse(call(t, PREVIEW_PAGE, new Id(12)).success());
-            assertTrue(call(t, SAVE_DRAFT, new Text("长题干预览")).success());
+            var id = (Id) call(t, SAVE_DRAFT, new Text("长题干预览")).data();
+            exams.publish(owner, exams.check(owner, plan(id.id(), "", "")), id.id());
+            moveStart(id.id(), 1);
+            assertTrue(server.hasActiveExam());
+            try (var a = connect()) {
+                call(a, LOGIN, new Login(student, password));
+                var first = (Sheet) call(a, ENTER, id).data();
+                assertEquals(12, first.count());
+                assertEquals(10, first.items().length);
+                var next = new Page(first.attempt(), first.session(), 10);
+                var last = (Sheet) call(a, SHEET_PAGE, next).data();
+                assertEquals(2, last.items().length);
+                assertEquals(11, last.items()[0].number());
+                answer(a, last, 1, "B");
+                var saved = (Sheet) call(a, SHEET_PAGE, next).data();
+                assertEquals("B", saved.items()[1].answer());
+                assertFalse(call(a, SHEET_PAGE, new Page(first.attempt(), first.session(), 12)).success());
+            }
         }
     }
 
@@ -573,7 +644,7 @@ class ExamIntegrationTest {
             assertEquals("ARCHIVED", ((Exams) call(a, EXAMS, null).data()).rows()[0].state());
             assertFalse(call(a, ENTER, id).success());
             assertFalse(call(a, HISTORY, id).success());
-            var sheet = (Details) call(a, REVIEW, new Review(exam, student, false, 0)).data();
+            var sheet = (Details) call(a, REVIEW, new Review(exam, student, Filter.ALL, 0)).data();
             assertTrue(sheet.lines()[0].contains("原题"));
             assertTrue(sheet.lines()[0].contains("得分 2.00/2"));
             var history = (Classes) call(t, HISTORY, id).data();

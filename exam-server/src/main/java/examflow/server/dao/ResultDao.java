@@ -2,6 +2,7 @@ package examflow.server.dao;
 
 import examflow.common.ExamData.Kind;
 import examflow.common.Results.Receipt;
+import examflow.common.Results.Filter;
 
 import java.math.BigDecimal;
 import java.sql.Connection;
@@ -105,13 +106,26 @@ public final class ResultDao extends Jdbc {
                 r.getString(4), r.getBoolean(5), 0), exam, login);
     }
 
-    public List<Detail> details(long exam, String login, boolean mistakes, int offset, int limit) {
+    public record Subtotal(Kind kind, BigDecimal earned, int points) {}
+
+    public List<Subtotal> subtotals(long exam, String login) {
+        return query("""
+            SELECT q.kind,SUM(i.earned),SUM(q.points)
+            FROM exam_member m JOIN user_account u ON u.id=m.student_id JOIN attempt a ON a.member_id=m.id
+            JOIN attempt_item i ON i.attempt_id=a.id JOIN paper_item q ON q.id=i.paper_item_id
+            WHERE m.exam_id=? AND u.login_name=? AND a.state='SUBMITTED'
+            GROUP BY q.kind ORDER BY MIN(i.display_no)
+            """, r -> new Subtotal(Kind.valueOf(r.getString(1)), r.getBigDecimal(2), r.getInt(3)), exam, login);
+    }
+
+    public List<Detail> details(long exam, String login, Filter filter, int offset, int limit) {
         return query("""
             SELECT i.display_no,q.stem,q.opt_a,q.opt_b,q.opt_c,q.opt_d,i.answer,q.answer_key,
                    i.option_order,i.earned,q.points,q.explanation
             FROM exam_member m JOIN user_account u ON u.id=m.student_id JOIN attempt a ON a.member_id=m.id
             JOIN attempt_item i ON i.attempt_id=a.id JOIN paper_item q ON q.id=i.paper_item_id
-            WHERE m.exam_id=? AND u.login_name=? AND a.state='SUBMITTED' AND (?=FALSE OR i.earned<q.points)
+            WHERE m.exam_id=? AND u.login_name=? AND a.state='SUBMITTED' AND (?='ALL'
+                OR (?='MISTAKES' AND i.earned<q.points) OR (?='BLANK' AND i.answer=''))
             ORDER BY i.display_no LIMIT ? OFFSET ?
             """, r -> {
             String order = r.getString(9);
@@ -119,6 +133,6 @@ public final class ResultDao extends Jdbc {
             for (int j = 0; j < order.length(); j++) options[j] = r.getString(3 + order.charAt(j) - 'A');
             return new Detail(r.getInt(1), r.getString(2), options, r.getString(7), r.getString(8),
                     order, r.getBigDecimal(10), r.getInt(11), r.getString(12));
-        }, exam, login, mistakes, limit, offset);
+        }, exam, login, filter, filter, filter, limit, offset);
     }
 }

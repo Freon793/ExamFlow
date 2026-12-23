@@ -4,7 +4,7 @@ import java.io.Serializable;
 
 /** 线上协议。请求编号在一条连接内唯一，0 留给服务端通知。 */
 public record Message(long requestId, Type type, boolean success, String message,
-                      Payload data, long timestamp) implements Serializable {
+                      Payload data, long timestamp, boolean retryable) implements Serializable {
     public enum Type {
         HEARTBEAT, ACTIVATE, LOGIN, LOGOUT, PROFILE, CLASS_LIST, RESPONSE, REPLACED,
         COURSES, SEARCH, QUESTION, CREATE_QUESTION, EDIT_QUESTION, SET_ENABLED, DELETE_QUESTION,
@@ -35,19 +35,24 @@ public record Message(long requestId, Type type, boolean success, String message
     public record Classes(String[] names) implements Payload {}
 
     public static Message request(long id, Type type, Payload data) {
-        return new Message(id, type, false, "", data, System.currentTimeMillis());
+        return new Message(id, type, false, "", data, System.currentTimeMillis(), false);
     }
 
     public Message ok(String text, Payload result) {
-        return new Message(requestId, Type.RESPONSE, true, text, result, System.currentTimeMillis());
+        return new Message(requestId, Type.RESPONSE, true, text, result, System.currentTimeMillis(), false);
     }
 
     public Message error(String text) {
-        return new Message(requestId, Type.RESPONSE, false, text, null, System.currentTimeMillis());
+        return new Message(requestId, Type.RESPONSE, false, text, null, System.currentTimeMillis(), false);
+    }
+
+    public Message temporaryError() {
+        return new Message(requestId, Type.RESPONSE, false, "服务暂时不可用，请稍后重试。", null,
+                System.currentTimeMillis(), true);
     }
 
     public static Message replaced() {
         return new Message(0, Type.REPLACED, false, "账号已在其他客户端登录，请重新登录。", null,
-                System.currentTimeMillis());
+                System.currentTimeMillis(), false);
     }
 }

@@ -86,7 +86,7 @@ public record ResultService(Transactions tx, Clock clock) {
     }
 
     public Details review(Profile user, Review request) {
-        if (request.offset() < 0 || request.exam() <= 0) throw new BusinessException("场次或分页位置无效。");
+        if (request.filter() == null || request.offset() < 0 || request.exam() <= 0) throw new BusinessException("场次或分页位置无效。");
         return tx.run(c -> {
             long exam = request.exam();
             String login = request.login();
@@ -102,9 +102,12 @@ public record ResultService(Transactions tx, Clock clock) {
             var dao = new ResultDao(c);
             var grade = dao.grade(exam, login);
             if (grade == null) throw new BusinessException("未找到已交答卷，请核对学号或缺考情况。");
-            var rows = dao.details(exam, login, request.mistakes(), request.offset(), PAGE + 1);
+            var rows = dao.details(exam, login, request.filter(), request.offset(), PAGE + 1);
             String title = login + " " + grade.name() + "  总分 " + grade.score()
                     + (grade.abnormal() ? " 离线异常" : "");
+            for (var part : dao.subtotals(exam, login)) {
+                title += "  " + part.kind().label + " " + part.earned() + "/" + part.points();
+            }
             return new Details(title, rows.stream().limit(PAGE).map(this::format).toArray(String[]::new),
                     rows.size() > PAGE, false);
         });
@@ -117,6 +120,8 @@ public record ResultService(Transactions tx, Clock clock) {
         }
         return line + "\n作答 " + (row.answer().isEmpty() ? "未答" : row.answer())
                 + "  正确答案 " + ScoringQuestion.displayKey(row.key(), row.order())
-                + "  得分 " + row.earned() + "/" + row.points() + "  解析 " + row.explanation();
+                + "  得分 " + row.earned() + "/" + row.points()
+                + (row.earned().signum() > 0 && row.earned().compareTo(BigDecimal.valueOf(row.points())) < 0
+                    ? "（部分得分）" : "") + "  解析 " + row.explanation();
     }
 }

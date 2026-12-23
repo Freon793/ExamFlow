@@ -50,7 +50,12 @@ public final class AdminView {
                         }
                     }
                     case "0" -> {
-                        if ("1".equals(input.read("将断开所有客户端，[1] 确认关闭 [0] 返回"))) return;
+                        if (!server.hasActiveExam()) {
+                            if (!"1".equals(input.read("将断开所有客户端，[1] 确认关闭 [0] 返回"))) continue;
+                            // 管理员确认期间可能有考试开考。
+                            if (!server.hasActiveExam()) return;
+                        }
+                        System.out.println("仍有考试进行中或答卷待收，已取消关闭。");
                     }
                     default -> System.out.println("请输入菜单中的编号。");
                 }

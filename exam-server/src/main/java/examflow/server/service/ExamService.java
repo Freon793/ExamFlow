@@ -65,26 +65,28 @@ public final class ExamService {
     }
 
     public long save(long teacher, Candidate candidate, String title) {
+        return tx.run(c -> saveDraft(c, teacher, candidate, title, now()));
+    }
+
+    static long saveDraft(Connection session, long teacher, Candidate candidate, String title, LocalDateTime at) {
         BankService.checkText(title, "考试名称", 80);
         if (candidate == null) throw new BusinessException("请先生成并预览试卷。");
-        return tx.run(session -> {
-            var bank = new BankDao(session);
-            var dao = new ExamDao(session);
-            Rules rules = candidate.rules();
-            dao.insertExam(teacher, bank.courseId(rules.course()), title);
-            long examId = bank.lastId();
-            dao.insertPaper(examId, rules.total(), rules + "\n" + candidate.report());
-            long paperId = bank.lastId();
-            int seq = 0;
-            for (Question q : candidate.selected()) {
-                int points = rules.quota(q.kind()).points();
-                if (dao.copyItem(paperId, ++seq, points, teacher, q) != 1) {
-                    throw new BusinessException("题目已变更，请重新组卷。");
-                }
+        var bank = new BankDao(session);
+        var dao = new ExamDao(session);
+        Rules rules = candidate.rules();
+        dao.insertExam(teacher, bank.courseId(rules.course()), title);
+        long examId = bank.lastId();
+        dao.insertPaper(examId, rules.total(), rules + "\n" + candidate.report());
+        long paperId = bank.lastId();
+        int seq = 0;
+        for (Question q : candidate.selected()) {
+            int points = rules.quota(q.kind()).points();
+            if (dao.copyItem(paperId, ++seq, points, teacher, q) != 1) {
+                throw new BusinessException("题目已变更，请重新组卷。");
             }
-            dao.event(examId, teacher, now(), "创建草稿", title);
-            return examId;
-        });
+        }
+        dao.event(examId, teacher, at, "创建草稿", title);
+        return examId;
     }
 
     public Confirmation check(long teacher, Plan plan) {
@@ -136,11 +138,15 @@ public final class ExamService {
         }
     }
 
-    public void publish(long teacher, Confirmation confirmed, long examId) {
+    public boolean hasActiveExam() {
+        return tx.run(c -> new ExamDao(c).hasActiveExam(now()));
+    }
+
+    public int publish(long teacher, Confirmation confirmed, long examId) {
         if (confirmed == null || confirmed.plan().examId() != examId) {
             throw new BusinessException("请先核对本场考试名单。");
         }
-        tx.run(session -> {
+        return tx.run(session -> {
             var dao = new ExamDao(session);
             Header draft = draft(dao, teacher, examId, true);
             Plan plan = confirmed.plan();
@@ -157,7 +163,7 @@ public final class ExamService {
                 throw new BusinessException("发布失败，草稿状态已改变。");
             }
             dao.event(examId, teacher, now(), "发布考试", "应考 " + confirmed.members().size() + " 人");
-            return null;
+            return draft.version();
         });
     }
 

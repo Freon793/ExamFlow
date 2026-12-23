@@ -1,9 +1,8 @@
 package examflow.server.dao;
 
-
+import examflow.common.Message.Role;
 import java.sql.*;
 import java.util.*;
-import examflow.common.Message.Role;
 
 public final class AccountDao extends Jdbc {
     public AccountDao(Connection connection) { super(connection); }

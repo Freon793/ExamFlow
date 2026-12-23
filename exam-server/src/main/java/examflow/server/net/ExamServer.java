@@ -13,6 +13,7 @@ import java.util.concurrent.*;
 
 public final class ExamServer implements AutoCloseable {
     private final Dispatcher dispatcher;
+    private final ExamService exams;
     private final ServerSocket listener;
     private final Set<Socket> sockets = ConcurrentHashMap.newKeySet();
     private final ExecutorService readers = new ThreadPoolExecutor(0, 32, 30, TimeUnit.SECONDS,
@@ -23,8 +24,8 @@ public final class ExamServer implements AutoCloseable {
 
     public ExamServer(String host, int port, Database database) throws IOException {
         var tx = new Transactions(database);
-        dispatcher = new Dispatcher(new AccountService(database), new BankService(tx),
-                new ExamService(tx, new RandomPaperGenerator(), Clock.systemUTC()),
+        exams = new ExamService(tx, new RandomPaperGenerator(), Clock.systemUTC());
+        dispatcher = new Dispatcher(new AccountService(database), new BankService(tx), exams,
                 new AttemptService(tx, Clock.systemUTC()));
         listener = new ServerSocket(port, 32, InetAddress.getByName(host));
         acceptor = new Thread(this::accept, "exam-accept");
@@ -33,6 +34,7 @@ public final class ExamServer implements AutoCloseable {
         acceptor.start();
     }
 
+    public boolean hasActiveExam() { return exams.hasActiveExam(); }
     public int port() { return listener.getLocalPort(); }
     public int connections() { return sockets.size(); }
     public int online() { return dispatcher.onlineCount(); }

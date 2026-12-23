@@ -44,7 +44,7 @@ public record AttemptService(Transactions tx, Clock clock) {
         return tx.run(c -> {
             var dao = new AttemptDao(c);
             Access access = dao.access(exam, user);
-            Attempt attempt = access == null ? null : dao.lock(access.member());
+            Attempt attempt = access == null ? null : dao.findForEntry(access);
             check(access, attempt, device);
             if (attempt == null) {
                 long id = dao.create(access, device, LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC));
@@ -75,10 +75,10 @@ public record AttemptService(Transactions tx, Clock clock) {
     }
 
     private Sheet page(AttemptDao dao, Attempt attempt, long deadline, int offset) {
-        var items = dao.items(attempt.id(), 0);
-        if (offset < 0 || offset >= items.size()) throw new BusinessException("题目位置无效。");
-        return new Sheet(attempt.id(), attempt.version(), deadline, items.size(),
-                items.stream().skip(offset).limit(10).toArray(Item[]::new));
+        int count = dao.itemCount(attempt.id());
+        if (offset < 0 || offset >= count) throw new BusinessException("题目位置无效。");
+        return new Sheet(attempt.id(), attempt.version(), deadline, count,
+                dao.items(attempt.id(), 0, offset).toArray(Item[]::new));
     }
 
     private Attempt current(AttemptDao dao, Access access, String device, long id, int version) {
@@ -103,7 +103,7 @@ public record AttemptService(Transactions tx, Clock clock) {
         return tx.run(c -> {
             var dao = new AttemptDao(c);
             current(dao, dao.access(exam, user), device, input.attempt(), input.session());
-            var rows = dao.items(input.attempt(), input.item());
+            var rows = dao.items(input.attempt(), input.item(), 0);
             if (input.item() <= 0 || rows.size() != 1) throw new BusinessException("题项不属于当前答卷。");
             Item item = rows.get(0);
             if (input.revision() <= 0 || !Taking.valid(item.kind(), input.value())) {

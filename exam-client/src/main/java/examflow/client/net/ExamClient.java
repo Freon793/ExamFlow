@@ -18,6 +18,7 @@ public final class ExamClient implements AutoCloseable {
     private final ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor();
     private final Consumer<String> notice;
     private volatile boolean closed;
+    private volatile boolean replaced;
 
     public ExamClient(String host, int port, Consumer<String> notice) throws IOException {
         this.notice = notice;
@@ -32,6 +33,10 @@ public final class ExamClient implements AutoCloseable {
         }
         timer.scheduleWithFixedDelay(this::heartbeat, 8, 8, TimeUnit.SECONDS);
         new Thread(this::receive, "exam-receive").start();
+    }
+
+    public boolean replaced() {
+        return replaced;
     }
 
     public boolean connected() {
@@ -62,6 +67,7 @@ public final class ExamClient implements AutoCloseable {
             while (!closed) {
                 Message message = channel.receive();
                 if (message.type() == Type.REPLACED) {
+                    replaced = true;
                     notice.accept(message.message());
                     return;
                 }

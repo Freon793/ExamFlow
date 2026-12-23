@@ -30,6 +30,7 @@ class ExamClientTest {
             assertEquals("HEARTBEAT", b.get(3, TimeUnit.SECONDS).message());
             peer.send(Message.replaced());
             assertEquals(Message.replaced().message(), notification.get(3, TimeUnit.SECONDS));
+            assertTrue(client.replaced());
         } finally {
             threads.shutdownNow();
         }
@@ -45,6 +46,7 @@ class ExamClientTest {
             }
             var error = assertThrows(ExecutionException.class, () -> response.get(3, TimeUnit.SECONDS));
             assertInstanceOf(IOException.class, error.getCause());
+            assertFalse(client.replaced());
         } finally {
             thread.shutdownNow();
         }

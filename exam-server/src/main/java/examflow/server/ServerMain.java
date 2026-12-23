@@ -21,7 +21,7 @@ public final class ServerMain {
             config.load(reader);
             var db = new Database(config);
             var accounts = new AccountService(db);
-            accounts.checkDatabase();
+            db.checkSchema();
             var bank = new BankService(new Transactions(db));
             bank.courses();
             String host = config.getProperty("host", "127.0.0.1");
@@ -32,7 +32,10 @@ public final class ServerMain {
             }
         } catch (EOFException e) {
             System.out.println("控制台已关闭，服务结束。");
-        } catch (IOException | RuntimeException e) {
+        } catch (IllegalStateException e) {
+            System.err.println(e.getMessage());
+            System.exit(1);
+        } catch (IOException | java.sql.SQLException | RuntimeException e) {
             System.err.printf("服务异常 (%s)，请检查配置文件 %s、数据库表和监听端口。%n",
                     e.getClass().getSimpleName(), path);
             System.exit(1);

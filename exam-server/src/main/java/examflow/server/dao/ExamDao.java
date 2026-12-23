@@ -9,7 +9,7 @@ import java.util.*;
 public final class ExamDao extends Jdbc {
     public ExamDao(Connection connection) { super(connection); }
     public record Student(long id, String loginName, String name, String className, String status) {}
-    public record Header(long id, long paperId, String state, LocalDateTime startAt, int total, int duration) {}
+    public record Header(long id, long paperId, String state, LocalDateTime startAt, int total, int duration, int version) {}
     public record Item(long questionId, int revision, int points) {}
 
     private Student student(ResultSet r) throws SQLException {
@@ -53,10 +53,10 @@ public final class ExamDao extends Jdbc {
 
     public Header header(long examId, long teacher, boolean lock) {
         return one("""
-            SELECT e.id,p.id AS paper_id,e.state,e.start_at,p.total,e.duration_min FROM exam e JOIN paper p ON p.exam_id=e.id
+            SELECT e.id,p.id AS paper_id,e.state,e.start_at,p.total,e.duration_min,p.version FROM exam e JOIN paper p ON p.exam_id=e.id
             WHERE e.id=? AND e.teacher_id=?
             """ + (lock ? " FOR UPDATE" : ""),
-                r -> new Header(r.getLong(1), r.getLong(2), r.getString(3), r.getObject(4, LocalDateTime.class), r.getInt(5), r.getInt(6)), examId, teacher);
+                r -> new Header(r.getLong(1), r.getLong(2), r.getString(3), r.getObject(4, LocalDateTime.class), r.getInt(5), r.getInt(6), r.getInt(7)), examId, teacher);
     }
 
     public List<Item> items(long paperId) {
@@ -116,6 +116,17 @@ public final class ExamDao extends Jdbc {
             UPDATE exam SET state='CANCELLED',cancel_reason=? WHERE id=? AND state='PUBLISHED'
             """,
                 reason, examId);
+    }
+
+    public boolean hasActiveExam(LocalDateTime now) {
+        return one("""
+            SELECT EXISTS (
+                SELECT 1 FROM exam e WHERE e.state='PUBLISHED' AND e.start_at<=?
+                AND (DATE_ADD(e.start_at, INTERVAL e.duration_min MINUTE)>?
+                  OR EXISTS (SELECT 1 FROM exam_member m JOIN attempt a ON a.member_id=m.id
+                             WHERE m.exam_id=e.id AND a.state='ANSWERING'))
+            )
+            """, r -> r.getBoolean(1), now, now);
     }
 
     public void event(long exam, long teacher, LocalDateTime at, String action, String detail) {
