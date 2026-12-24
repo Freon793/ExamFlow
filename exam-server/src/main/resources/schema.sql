@@ -1,3 +1,4 @@
+-- 在已选中的数据库中按外键依赖顺序创建 12 张表。已有同名表保持不变。
 CREATE TABLE IF NOT EXISTS class_group (
     id BIGINT PRIMARY KEY AUTO_INCREMENT,
     name VARCHAR(64) NOT NULL UNIQUE
@@ -20,7 +21,6 @@ CREATE TABLE IF NOT EXISTS user_account (
         OR status = 'DISABLED')
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 
--- 第二阶段。已有第一阶段数据的库可直接再次执行本脚本。
 CREATE TABLE IF NOT EXISTS course (
     id BIGINT PRIMARY KEY AUTO_INCREMENT,
     name VARCHAR(64) NOT NULL UNIQUE
