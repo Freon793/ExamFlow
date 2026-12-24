@@ -26,7 +26,7 @@ import static org.junit.jupiter.api.Assertions.*;
 @Timeout(45)
 class AccountIntegrationTest {
     private final String suffix = UUID.randomUUID().toString().substring(0, 12);
-    private final String group = "演示班" + suffix;
+    private final String group = "测试班" + suffix;
     private final String student = "00" + suffix;
     private final String teacher = "T" + suffix;
     private final String password = UUID.randomUUID().toString();

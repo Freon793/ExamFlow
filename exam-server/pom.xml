@@ -25,7 +25,6 @@
             <version>9.7.0</version>
             <scope>runtime</scope>
             <exclusions>
-                <!-- 仅使用 JDBC，不使用 X DevAPI。 -->
                 <exclusion>
                     <groupId>com.google.protobuf</groupId>
                     <artifactId>protobuf-java</artifactId>
